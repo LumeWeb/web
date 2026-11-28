@@ -7,6 +7,7 @@ on:
       - "libs/sia-testing/**"
       - "libs/sia-app-access/**"
       - "libs/sia-video-source/**"
+      - "libs/uppy-sia-upload/**"
       - "libs/tsdown-config/**"
       - "apps/sia-video-demo/**"
       - "package.json"
@@ -22,6 +23,7 @@ on:
       - "libs/sia-testing/**"
       - "libs/sia-app-access/**"
       - "libs/sia-video-source/**"
+      - "libs/uppy-sia-upload/**"
       - "libs/tsdown-config/**"
       - "apps/sia-video-demo/**"
       - "package.json"
@@ -112,6 +114,25 @@ jobs:
         run: pnpm --filter=@lumeweb/sia-video-demo exec tsc --noEmit -p tsconfig.mock.json
       - name: "demo: lint"
         run: pnpm --filter=@lumeweb/sia-video-demo exec oxlint tests/playback playwright.mock.config.ts src/components/player/SiaVideoMount.tsx src/components/player/SiaVideoMount.spec.ts src/components/player/SiaVideoMount.runtime.spec.ts
+
+  uppy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/sia-setup
+      - name: "uppy: build sia-app-access"
+        run: pnpm --filter=@lumeweb/sia-app-access build
+      - name: "uppy: typecheck"
+        run: pnpm --filter=@lumeweb/uppy-sia-upload typecheck
+      - name: "uppy: lint"
+        run: pnpm --filter=@lumeweb/uppy-sia-upload lint
+      - name: "uppy: format"
+        run: pnpm --filter=@lumeweb/uppy-sia-upload format:check
+      - name: "uppy: unit"
+        run: pnpm --filter=@lumeweb/uppy-sia-upload test
+      - name: "uppy: package"
+        run: pnpm --filter=@lumeweb/uppy-sia-upload test:package
 
   browser:
     runs-on: ubuntu-latest
