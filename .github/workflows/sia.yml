@@ -2,6 +2,8 @@ name: sia
 
 on:
   push:
+    branches:
+      - '**'
     paths:
       - "libs/sia-session/**"
       - "libs/sia-testing/**"
