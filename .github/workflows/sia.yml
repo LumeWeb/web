@@ -90,10 +90,16 @@ jobs:
         run: pnpm --filter=@lumeweb/sia-testing test:package
       - name: "testing: consumers"
         run: pnpm --filter=@lumeweb/sia-testing test:consumers
+      - name: "video: lint"
+        run: pnpm --filter=@lumeweb/sia-video-source lint
       - name: "video: offline SDK suite"
         run: pnpm --filter=@lumeweb/sia-video-source test:e2e:sdk:offline
       - name: "video: SDK bundle"
         run: pnpm --filter=@lumeweb/sia-video-source test:e2e:sdk:build
+      - name: "video: node tests"
+        run: pnpm --filter=@lumeweb/sia-video-source test
+        env:
+          SIA_TEST_ENV: node
       - name: "video: contract types"
         run: pnpm --filter=@lumeweb/sia-video-source exec tsc --noEmit -p tsconfig.contract.json
       - name: "video: contract lint"
@@ -119,6 +125,8 @@ jobs:
         run: pnpm --filter=@lumeweb/sia-testing test:vitest-browser
       - name: "testing: playwright"
         run: pnpm --filter=@lumeweb/sia-testing test:browser
+      - name: "video: playback tests"
+        run: pnpm --filter=@lumeweb/sia-video-source test:browser
       - name: "video: mock playback"
         run: pnpm --filter=@lumeweb/sia-video-source test:e2e:mock
       - name: "video: mock types"
