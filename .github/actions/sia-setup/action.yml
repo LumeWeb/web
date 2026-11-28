@@ -10,7 +10,8 @@ runs:
       run: |
         test ! -d libs/sia-session/dist
         test ! -d libs/sia-app-access/dist
-    - uses: LumeWeb/workflows/.github/actions/setup-all@develop
+    - uses: LumeWeb/workflows/.github/actions/setup-git@develop
+    - uses: LumeWeb/workflows/.github/actions/setup-js@develop
     - name: Build @lumeweb/tsdown-config
       shell: bash
       run: pnpm --filter=@lumeweb/tsdown-config build:config
