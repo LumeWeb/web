@@ -1,0 +1,163 @@
+name: sia
+
+on:
+  push:
+    paths:
+      - "libs/sia-session/**"
+      - "libs/sia-testing/**"
+      - "libs/sia-app-access/**"
+      - "libs/sia-video-source/**"
+      - "libs/tsdown-config/**"
+      - "apps/sia-video-demo/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".oxlintrc.json"
+      - ".prettierrc.json"
+      - ".github/actions/sia-setup/**"
+      - ".github/workflows/sia.yml"
+  pull_request:
+    paths:
+      - "libs/sia-session/**"
+      - "libs/sia-testing/**"
+      - "libs/sia-app-access/**"
+      - "libs/sia-video-source/**"
+      - "libs/tsdown-config/**"
+      - "apps/sia-video-demo/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".oxlintrc.json"
+      - ".prettierrc.json"
+      - ".github/actions/sia-setup/**"
+      - ".github/workflows/sia.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sia-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/sia-setup
+      - name: "session: typecheck"
+        run: pnpm --filter=@lumeweb/sia-session typecheck
+      - name: "session: test"
+        run: pnpm --filter=@lumeweb/sia-session test
+      - name: "session: lint"
+        run: pnpm --filter=@lumeweb/sia-session lint
+      - name: "session: format"
+        run: pnpm --filter=@lumeweb/sia-session format:check
+      - name: "session: contracts"
+        run: pnpm --filter=@lumeweb/sia-session test:contracts
+      - name: "session: package"
+        run: pnpm --filter=@lumeweb/sia-session test:package
+      - name: "access: typecheck"
+        run: pnpm --filter=@lumeweb/sia-app-access typecheck
+      - name: "access: test"
+        run: pnpm --filter=@lumeweb/sia-app-access test
+      - name: "access: offline test"
+        run: pnpm --filter=@lumeweb/sia-app-access test:offline
+      - name: "access: lint"
+        run: pnpm --filter=@lumeweb/sia-app-access lint
+      - name: "access: format"
+        run: pnpm --filter=@lumeweb/sia-app-access format:check
+      - name: "access: browser bundle"
+        run: pnpm --filter=@lumeweb/sia-app-access test:browser:build
+      - name: "access: react example"
+        run: pnpm --filter=@lumeweb/sia-app-access example:react:build
+      - name: "access: contracts"
+        run: pnpm --filter=@lumeweb/sia-app-access test:contracts
+      - name: "access: package"
+        run: pnpm --filter=@lumeweb/sia-app-access test:package
+      - name: "testing: types"
+        run: pnpm --filter=@lumeweb/sia-testing check-types
+      - name: "testing: lint"
+        run: pnpm --filter=@lumeweb/sia-testing lint
+      - name: "testing: unit"
+        run: pnpm --filter=@lumeweb/sia-testing test
+      - name: "testing: native helpers"
+        run: pnpm --filter=@lumeweb/sia-testing test:native:helpers
+      - name: "testing: native control"
+        run: pnpm --filter=@lumeweb/sia-testing test:native:control
+      - name: "testing: package"
+        run: pnpm --filter=@lumeweb/sia-testing test:package
+      - name: "testing: consumers"
+        run: pnpm --filter=@lumeweb/sia-testing test:consumers
+      - name: "video: offline SDK suite"
+        run: pnpm --filter=@lumeweb/sia-video-source test:e2e:sdk:offline
+      - name: "video: SDK bundle"
+        run: pnpm --filter=@lumeweb/sia-video-source test:e2e:sdk:build
+      - name: "video: contract types"
+        run: pnpm --filter=@lumeweb/sia-video-source exec tsc --noEmit -p tsconfig.contract.json
+      - name: "video: contract lint"
+        run: pnpm --filter=@lumeweb/sia-video-source exec oxlint tests/contract playwright.contract.config.ts
+      - name: "demo: unit"
+        run: pnpm --filter=@lumeweb/sia-video-demo test
+      - name: "demo: typecheck"
+        run: pnpm --filter=@lumeweb/sia-video-demo typecheck
+      - name: "demo: mock types"
+        run: pnpm --filter=@lumeweb/sia-video-demo exec tsc --noEmit -p tsconfig.mock.json
+      - name: "demo: lint"
+        run: pnpm --filter=@lumeweb/sia-video-demo exec oxlint tests/playback playwright.mock.config.ts src/components/player/SiaVideoMount.tsx src/components/player/SiaVideoMount.spec.ts src/components/player/SiaVideoMount.runtime.spec.ts
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/sia-setup
+      - name: Install browsers
+        run: pnpm --filter=@lumeweb/sia-testing exec playwright install --with-deps chromium firefox
+      - name: "testing: vitest browser"
+        run: pnpm --filter=@lumeweb/sia-testing test:vitest-browser
+      - name: "testing: playwright"
+        run: pnpm --filter=@lumeweb/sia-testing test:browser
+      - name: "video: mock playback"
+        run: pnpm --filter=@lumeweb/sia-video-source test:e2e:mock
+      - name: "video: mock types"
+        run: pnpm --filter=@lumeweb/sia-video-source exec tsc --noEmit -p tsconfig.mock.json
+      - name: "video: mock lint"
+        run: pnpm --filter=@lumeweb/sia-video-source exec oxlint tests/playback playwright.mock.config.ts
+      - name: "demo: mock playback"
+        run: pnpm --filter=@lumeweb/sia-video-demo test:e2e:mock
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: video-playback-failures
+          path: libs/sia-video-source/test-results/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: demo-playback-failures
+          path: apps/sia-video-demo/test-results/
+          if-no-files-found: ignore
+
+  browser-access:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/sia-setup
+      - name: Install browser
+        run: pnpm --filter=@lumeweb/sia-app-access exec playwright install --with-deps ${{ matrix.browser }}
+      - name: "access: browser"
+        run: pnpm --filter=@lumeweb/sia-app-access run test:browser --browser=${{ matrix.browser }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: access-${{ matrix.browser }}-failures
+          path: libs/sia-app-access/node_modules/.cache/playwright-results/
+          if-no-files-found: ignore
+          include-hidden-files: true

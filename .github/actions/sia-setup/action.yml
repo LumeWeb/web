@@ -1,0 +1,22 @@
+name: Setup Sia packages
+
+description: Fail on a stale dist, install the workspace, and build the packages the Sia suites import
+
+runs:
+  using: composite
+  steps:
+    - name: Reject a dist left in the tree
+      shell: bash
+      run: |
+        test ! -d libs/sia-session/dist
+        test ! -d libs/sia-app-access/dist
+    - uses: LumeWeb/workflows/.github/actions/setup-all@develop
+    - name: Build @lumeweb/tsdown-config
+      shell: bash
+      run: pnpm --filter=@lumeweb/tsdown-config build:config
+    - name: Build @lumeweb/sia-session
+      shell: bash
+      run: pnpm --filter=@lumeweb/sia-session build
+    - name: Build @lumeweb/sia-testing
+      shell: bash
+      run: pnpm --filter=@lumeweb/sia-testing build
