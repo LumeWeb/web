@@ -1,6 +1,6 @@
 {
   "name": "@lumeweb/sia-video-source",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "A video.js v10 media driver that plays video stored on Sia",
   "type": "module",
   "files": [
