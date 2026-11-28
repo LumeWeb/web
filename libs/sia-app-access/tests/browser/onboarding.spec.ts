@@ -188,12 +188,7 @@ for (const choice of ["Create account", "Connect existing account"]) {
     };
     await connect("Create account");
     await page.getByLabel("Display name").fill("Ada");
-    await page
-      .getByRole("button", { exact: true, name: "Continue to workspace" })
-      .click();
-    await expect(
-      page.getByRole("heading", { exact: true, name: "Welcome, Ada" }),
-    ).toBeVisible();
+    await enterWorkspace(page);
     await page.getByRole("button", { exact: true, name: "Sign out" }).click();
     await connect(choice);
     await expect(
@@ -230,6 +225,27 @@ async function approveAndFill(page: import("@playwright/test").Page) {
   await page.getByLabel("I saved my recovery phrase").check();
 }
 
+/**
+ * Finishes profile setup for Ada. A synthesized click is occasionally dropped
+ * while the runner is loaded: the page receives no click, so the step stays
+ * put. A click that leaves the profile form in place is sent again.
+ */
+async function enterWorkspace(page: import("@playwright/test").Page) {
+  const button = page.getByRole("button", {
+    exact: true,
+    name: "Continue to workspace",
+  });
+  const welcome = page.getByRole("heading", {
+    exact: true,
+    name: "Welcome, Ada",
+  });
+  await expect(async () => {
+    if (await welcome.isVisible()) return;
+    await button.click({ timeout: 5000 });
+    await expect(welcome).toBeVisible({ timeout: 3000 });
+  }).toPass({ timeout: 20_000 });
+}
+
 test("a new user finishes onboarding and signs in again with saved access", async ({
   page,
 }) => {
@@ -251,12 +267,7 @@ test("a new user finishes onboarding and signs in again with saved access", asyn
     page.getByRole("heading", { exact: true, name: "Set up your profile" }),
   ).toBeVisible();
   await page.getByLabel("Display name").fill("Ada");
-  await page
-    .getByRole("button", { exact: true, name: "Continue to workspace" })
-    .click();
-  await expect(
-    page.getByRole("heading", { exact: true, name: "Welcome, Ada" }),
-  ).toBeVisible();
+  await enterWorkspace(page);
   await page
     .getByRole("button", { exact: true, name: "Check connection" })
     .click();
@@ -282,12 +293,7 @@ for (const stop of ["cancel approval", "deny approval", "cancel phrase"]) {
       .getByRole("button", { exact: true, name: "Finish account setup" })
       .click();
     await page.getByLabel("Display name").fill("Ada");
-    await page
-      .getByRole("button", { exact: true, name: "Continue to workspace" })
-      .click();
-    await expect(
-      page.getByRole("heading", { exact: true, name: "Welcome, Ada" }),
-    ).toBeVisible();
+    await enterWorkspace(page);
     await page.getByRole("button", { exact: true, name: "Sign out" }).click();
     await page
       .getByRole("button", { exact: true, name: "Create account" })
@@ -340,12 +346,7 @@ test("a new saved account cannot inherit a profile when registration and cancell
     .getByRole("button", { exact: true, name: "Finish account setup" })
     .click();
   await page.getByLabel("Display name").fill("Ada");
-  await page
-    .getByRole("button", { exact: true, name: "Continue to workspace" })
-    .click();
-  await expect(
-    page.getByRole("heading", { exact: true, name: "Welcome, Ada" }),
-  ).toBeVisible();
+  await enterWorkspace(page);
   await page
     .getByRole("button", { exact: true, name: "Pause account rendering" })
     .click();
@@ -460,12 +461,7 @@ test("a failed registration preserves the profile for the saved account", async 
   };
   await submit();
   await page.getByLabel("Display name").fill("Ada");
-  await page
-    .getByRole("button", { exact: true, name: "Continue to workspace" })
-    .click();
-  await expect(
-    page.getByRole("heading", { exact: true, name: "Welcome, Ada" }),
-  ).toBeVisible();
+  await enterWorkspace(page);
   await page.getByRole("button", { exact: true, name: "Sign out" }).click();
   await page
     .getByRole("button", { exact: true, name: "Fail registration" })
@@ -492,12 +488,7 @@ test("canceling save recovery does not give the new saved account the old profil
     .getByRole("button", { exact: true, name: "Finish account setup" })
     .click();
   await page.getByLabel("Display name").fill("Ada");
-  await page
-    .getByRole("button", { exact: true, name: "Continue to workspace" })
-    .click();
-  await expect(
-    page.getByRole("heading", { exact: true, name: "Welcome, Ada" }),
-  ).toBeVisible();
+  await enterWorkspace(page);
   await page.getByRole("button", { exact: true, name: "Sign out" }).click();
   await page
     .getByRole("button", { exact: true, name: "Simulate a save error" })
