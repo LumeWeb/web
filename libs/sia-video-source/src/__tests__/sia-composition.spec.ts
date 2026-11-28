@@ -664,7 +664,7 @@ describe('createSiaWorkerComposition (lazy real-transport root binding)', () => 
     builds[0].resolve(sdk);
     await load;
     if (path === 'method') coordinator.destroy();
-    else await coordinator.handleMessage({ requestId: 4, type: MainToWorkerMessageType.DESTROY });
+    else await coordinator.handleMessage({ type: MainToWorkerMessageType.DESTROY });
     coordinator.destroy();
     await flush();
     expect(sdk.dispose).toHaveBeenCalledTimes(1);
@@ -881,7 +881,7 @@ describe('createSiaWorkerComposition (lazy real-transport root binding)', () => 
     const dispose = vi.fn();
     builds[0].resolve({ ...fakeSiaSdk(new Uint8Array(2048)).sdk, dispose } as SiaByteSourceSdk);
     await load;
-    await coordinator.handleMessage({ requestId: 4, type: MainToWorkerMessageType.DETACH });
+    await coordinator.handleMessage({ type: MainToWorkerMessageType.DETACH });
     await coordinator.handleMessage({ requestId: 5, type: MainToWorkerMessageType.ATTACH });
     await source(6);
     expect(createSdk).toHaveBeenCalledTimes(1);
@@ -900,7 +900,7 @@ describe('createSiaWorkerComposition (lazy real-transport root binding)', () => 
       sdk: { ...fakeSiaSdk(new Uint8Array(2048)).sdk, dispose } as SiaByteSourceSdk,
       supportsWorkerMse: () => false,
     });
-    await coordinator.handleMessage({ requestId: 1, type: MainToWorkerMessageType.DETACH });
+    await coordinator.handleMessage({ type: MainToWorkerMessageType.DETACH });
     coordinator.destroy();
     coordinator.destroy();
     await flush();
@@ -1003,7 +1003,7 @@ describe('createSiaWorkerComposition (lazy real-transport root binding)', () => 
       const first = source(3);
       await flush();
       const disposeOld = vi.fn();
-      builds[0].resolve({ ...fakeSiaSdk(new Uint8Array(2048).fill(1)).sdk, dispose: disposeOld });
+      builds[0].resolve({ ...fakeSiaSdk(new Uint8Array(2048).fill(1)).sdk, dispose: disposeOld } as SiaByteSourceSdk);
       await first;
       await coordinator.handleMessage({
         envelope: await encryptToWorker(publicKey, new Uint8Array(32), keyType),
@@ -1106,7 +1106,7 @@ describe('createSiaWorkerComposition (lazy real-transport root binding)', () => 
     const first = source(3);
     await flush();
     const disposeOld = vi.fn();
-    builds[0].resolve({ ...fakeSiaSdk(new Uint8Array(2048).fill(1)).sdk, dispose: disposeOld });
+    builds[0].resolve({ ...fakeSiaSdk(new Uint8Array(2048).fill(1)).sdk, dispose: disposeOld } as SiaByteSourceSdk);
     await first;
     const refresh = source(4, true);
     const latest = source(5);

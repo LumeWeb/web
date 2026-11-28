@@ -274,7 +274,7 @@ describe('createDefaultSdk (worker SDK resolution)', () => {
     const hello = messages.find((message) => message.type === WorkerToMainMessageType.HELLO_OK);
     if (hello?.type !== WorkerToMainMessageType.HELLO_OK) throw new Error('Missing HELLO_OK');
     const key = async (value: number) => coordinator.handleMessage({
-      envelope: await encryptToWorker(hello.publicKey, new Uint8Array<number>(32).fill(value), keyType),
+      envelope: await encryptToWorker(hello.publicKey, new Uint8Array(32).fill(value), keyType),
       requestId: 2, type: MainToWorkerMessageType.APP_KEY,
     });
     const source = (requestId: number) => coordinator.handleMessage({

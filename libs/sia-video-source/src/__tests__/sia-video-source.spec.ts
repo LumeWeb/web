@@ -1927,7 +1927,7 @@ describe('availability (shard-shortage) failure recovery', () => {
     try {
       const loadId = loadAndAcknowledge(host, worker, 'k');
       const recovery: RecoveryChangeDetail[] = [];
-      host.addEventListener(siaRecoveryChange, (event) => {
+      host.addEventListener(siaRecoveryChange, (event: Event) => {
         recovery.push((event as CustomEvent<RecoveryChangeDetail>).detail);
       });
       target.dispatchEvent(new Event('play'));

@@ -94,6 +94,8 @@ jobs:
         run: pnpm --filter=@lumeweb/sia-testing test:consumers
       - name: "video: lint"
         run: pnpm --filter=@lumeweb/sia-video-source lint
+      - name: "video: typecheck"
+        run: pnpm --filter=@lumeweb/sia-video-source typecheck
       - name: "video: offline SDK suite"
         run: pnpm --filter=@lumeweb/sia-video-source test:e2e:sdk:offline
       - name: "video: SDK bundle"
