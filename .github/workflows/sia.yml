@@ -115,7 +115,7 @@ jobs:
       - name: "demo: mock types"
         run: pnpm --filter=@lumeweb/sia-video-demo exec tsc --noEmit -p tsconfig.mock.json
       - name: "demo: lint"
-        run: pnpm --filter=@lumeweb/sia-video-demo exec oxlint tests/playback playwright.mock.config.ts src/components/player/SiaVideoMount.tsx src/components/player/SiaVideoMount.spec.ts src/components/player/SiaVideoMount.runtime.spec.ts
+        run: pnpm --filter=@lumeweb/sia-video-demo lint
 
   uppy:
     runs-on: ubuntu-latest

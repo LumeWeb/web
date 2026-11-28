@@ -11,7 +11,7 @@
     "preview:debug": "vite preview --mode debug --port 4181 --strictPort",
     "test": "vitest run --config vitest.config.unit.ts",
     "test:watch": "vitest --config vitest.config.unit.ts",
-    "lint": "oxlint src --max-warnings 0",
+    "lint": "oxlint src tests/playback playwright.mock.config.ts --max-warnings 0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:e2e:mock": "pnpm --filter @lumeweb/tsdown-config build:config && pnpm --filter @lumeweb/sia-session build && pnpm --filter @lumeweb/sia-app-access build && pnpm --filter @lumeweb/sia-testing build && pnpm --filter @lumeweb/sia-video-source build && playwright test --config playwright.mock.config.ts",
     "test:e2e:mock:build": "vite build --config tests/playback/vite.config.ts",
