@@ -50,6 +50,7 @@ try {
       "CredentialEffect",
       "PhraseValidation",
       "RegistrationEffect",
+      "RegistrationLimitError",
       "SaveRecoveryProgress",
       "createMemoryCredentialStore",
       "createSiaAccess",
