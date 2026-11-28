@@ -1,14 +1,13 @@
 {
   "name": "@lumeweb/sia-app-access",
   "version": "0.0.0",
-  "description": "Scoped Sia credentials and framework-free access contracts",
+  "description": "A framework-free controller that connects a web app to a Sia account and owns that account's session",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/LumeWeb/web",
     "directory": "libs/sia-app-access"
   },
-  "private": true,
   "files": [
     "dist"
   ],
@@ -102,5 +101,8 @@
     "zustand": {
       "optional": true
     }
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

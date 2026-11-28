@@ -1,7 +1,7 @@
 {
   "name": "@lumeweb/sia-testing",
-  "version": "0.1.0",
-  "description": "Scoped fixtures and mock application ports for Sia application tests",
+  "version": "0.0.0",
+  "description": "Fixtures and a mock Sia backend for testing an app without a network",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -86,5 +86,8 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/LumeWeb/web"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -25,8 +25,21 @@ changelog = "libs/pinner/CHANGELOG.md"
 versioned_files = ["libs/lbry-sdk/package.json"]
 changelog = "libs/lbry-sdk/CHANGELOG.md"
 
+[packages."@lumeweb/sia-app-access"]
+versioned_files = ["libs/sia-app-access/package.json"]
+changelog = "libs/sia-app-access/CHANGELOG.md"
+
+[packages."@lumeweb/sia-session"]
+versioned_files = ["libs/sia-session/package.json"]
+changelog = "libs/sia-session/CHANGELOG.md"
+
 [packages."@lumeweb/sia-testing"]
 versioned_files = ["libs/sia-testing/package.json"]
+changelog = "libs/sia-testing/CHANGELOG.md"
+
+[packages."@lumeweb/sia-video-source"]
+versioned_files = ["libs/sia-video-source/package.json"]
+changelog = "libs/sia-video-source/CHANGELOG.md"
 
 [packages."@lumeweb/portal-app-shell"]
 versioned_files = ["apps/portal-app-shell/package.json"]
