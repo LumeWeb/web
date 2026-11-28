@@ -1,2 +1,4 @@
 dist/
 node_modules/
+# knope rewrites the version on release and drops the trailing newline
+package.json
