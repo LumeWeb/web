@@ -17,8 +17,8 @@ const capabilities: PlaybackCapabilities = {
 };
 
 class Sink implements AppendSink {
-  readonly units: AppendUnit[] = [];
   endOfStreamCalls = 0;
+  readonly units: AppendUnit[] = [];
   abort(): void { this.units.length = 0; }
   append(unit: AppendUnit): void { this.units.push(unit); }
   evictBackBuffer(): Promise<boolean> { return Promise.resolve(false); }

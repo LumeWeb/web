@@ -53,9 +53,9 @@ export const failureCondition = {
   layout: 'layout',
   mse: 'mse',
   normalization: 'normalization',
-  seekTarget: 'seek-target',
   // This condition ends the conversion run; `seekTarget` remains nonfatal.
   readStalled: 'read-stalled',
+  seekTarget: 'seek-target',
   shardShortage: 'shard-shortage',
   transport: 'transport',
 } as const;
@@ -75,8 +75,8 @@ export const failureCode = {
   malformed: 'malformed',
   'missing-index': 'missing-index',
   'no-rap': 'no-rap',
-  'read-stalled': 'read-stalled',
   quota: 'quota',
+  'read-stalled': 'read-stalled',
   superseded: 'superseded',
   timeout: 'timeout',
   unauthorized: 'unauthorized',
@@ -123,10 +123,10 @@ export type PlaybackFailure =
       readonly time?: number;
     }
   | { readonly cause?: unknown; readonly code: typeof failureCode.dataUnavailable; readonly condition: typeof failureCondition.shardShortage; readonly detail?: string }
-  | { readonly cause?: unknown; readonly code: typeof failureCode['read-stalled']; readonly condition: typeof failureCondition.readStalled; readonly detail?: string }
   | { readonly cause?: unknown; readonly code: typeof failureCode.failed; readonly condition: typeof failureCondition.transport; readonly detail?: string }
   | { readonly cause?: unknown; readonly code: typeof failureCode.failed | typeof failureCode['unsupported-route']; readonly condition: typeof failureCondition.normalization; readonly detail?: string }
   | { readonly cause?: unknown; readonly code: typeof failureCode.timeout | typeof failureCode.unauthorized | typeof failureCode.unreachable; readonly condition: typeof failureCondition.transport; readonly detail?: string }
+  | { readonly cause?: unknown; readonly code: typeof failureCode['read-stalled']; readonly condition: typeof failureCondition.readStalled; readonly detail?: string }
   | { readonly code: typeof failureCode.destroyed | typeof failureCode.superseded; readonly condition: typeof failureCondition.cancelled }
   | { readonly code: typeof failureCode.malformed | typeof failureCode.unknown | typeof failureCode['limits-exceeded']; readonly condition: typeof failureCondition.container; readonly detail?: string }
   | { readonly code: typeof failureCode.unsupported; readonly codec: string; readonly condition: typeof failureCondition.codec; readonly mime?: string }
@@ -189,8 +189,8 @@ function describeFailure(failure: PlaybackFailure): string {
     case failureCondition.container:
     case failureCondition.layout:
     case failureCondition.normalization:
-    case failureCondition.seekTarget:
     case failureCondition.readStalled:
+    case failureCondition.seekTarget:
     case failureCondition.shardShortage:
     case failureCondition.transport: {
       // A transport failure (including the StreamController's
@@ -226,6 +226,8 @@ function errorKindForFailure(failure: PlaybackFailure): null | WorkerErrorCode {
       // decode/append failures (`mse`) keep the decode-recovery path to
       // themselves.
       return workerErrorCode.unsupported;
+    case failureCondition.readStalled:
+      return workerErrorCode.readStalled;
     case failureCondition.seekTarget:
       // A seek target whose data cannot be served is a NONFATAL
       // data-unavailable outcome, not a broken transport; it maps to the
@@ -235,8 +237,6 @@ function errorKindForFailure(failure: PlaybackFailure): null | WorkerErrorCode {
     case failureCondition.shardShortage:
       // Its own wire kind lets the host restart the source with a fresh SDK.
       return workerErrorCode.shardShortage;
-    case failureCondition.readStalled:
-      return workerErrorCode.readStalled;
     case failureCondition.transport:
       return workerErrorCode.network;
   }

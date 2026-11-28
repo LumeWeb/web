@@ -163,15 +163,15 @@ describe('createSiaByteSourceFactory (real Sia transport)', () => {
     const calls: string[] = [];
     const object = { size: payload.byteLength } as unknown as SiaObjectLike;
     const sdk = {
-      object: async (key: string) => {
-        calls.push(`app:${key}`);
-        return object;
-      },
-      objectFromSharedKey: async (key: string) => {
-        calls.push(`shared:${key}`);
-        return object;
-      },
       download: () => new ReadableStream<Uint8Array>(),
+      object: (key: string) => {
+        calls.push(`app:${key}`);
+        return Promise.resolve(object);
+      },
+      objectFromSharedKey: (key: string) => {
+        calls.push(`shared:${key}`);
+        return Promise.resolve(object);
+      },
     } as unknown as SiaByteSourceSdk;
     const factory = createSiaByteSourceFactory(sdk);
     await factory('shared-object-key', undefined, 'shared');
@@ -628,8 +628,9 @@ describe('createSiaWorkerComposition (lazy real-transport root binding)', () => 
       ...(freshSeeds ? {
         handshake: new Proxy(handshake, {
           get(target, property) {
-            const value = Reflect.get(target, property, target);
-            return (property === 'seed' || property === 'sharingSeed') && value ? new Uint8Array(value) : value;
+            const value: unknown = Reflect.get(target, property, target);
+            const isSeed = property === 'seed' || property === 'sharingSeed';
+            return isSeed && value instanceof Uint8Array ? new Uint8Array(value) : value;
           },
         }),
       } : {}),
@@ -657,8 +658,8 @@ describe('createSiaWorkerComposition (lazy real-transport root binding)', () => 
     await flush();
     const sdk = {
       ...fakeSiaSdk(new Uint8Array(2048)).sdk,
-      released: false,
       dispose: vi.fn(function (this: { released: boolean }) { this.released = true; }),
+      released: false,
     };
     builds[0].resolve(sdk);
     await load;
@@ -679,7 +680,7 @@ describe('createSiaWorkerComposition (lazy real-transport root binding)', () => 
     };
     const object = vi.spyOn(sdk, 'object');
     const download = vi.spyOn(sdk, 'download');
-    const createSdk = vi.fn(async () => sdk);
+    const createSdk = vi.fn(() => Promise.resolve(sdk));
     const coordinator = createSiaWorkerComposition({
       capabilities: permissiveCapabilities(),
       createSdk,

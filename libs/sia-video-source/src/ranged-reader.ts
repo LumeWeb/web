@@ -37,19 +37,6 @@ const DEFAULT_MAX_ATTEMPTS = 3;
  */
 const DEFAULT_RETRY_BACKOFF_MS: readonly number[] = [250, 500];
 
-/** A ranged read exceeded the watchdog without producing bytes. */
-export class ReadStalledError extends Error {
-  readonly position: number;
-  readonly stallTimeoutMs: number;
-
-  constructor(message: string, detail: { position: number; stallTimeoutMs: number }) {
-    super(message);
-    this.name = 'ReadStalledError';
-    this.position = detail.position;
-    this.stallTimeoutMs = detail.stallTimeoutMs;
-  }
-}
-
 export interface RangedReaderOptions {
   cache?: LruChunkCache;
   /** Max bytes per chunk handed to `onChunk`; larger stream chunks are split. */
@@ -240,7 +227,6 @@ export class LruChunkCache {
     return entry.bytes;
   }
 }
-
 
 /**
  * Reads one exact byte range at a time from a pinned Sia object.
@@ -678,6 +664,19 @@ export class RangedReader {
   }
 }
 
+/** A ranged read exceeded the watchdog without producing bytes. */
+export class ReadStalledError extends Error {
+  readonly position: number;
+  readonly stallTimeoutMs: number;
+
+  constructor(message: string, detail: { position: number; stallTimeoutMs: number }) {
+    super(message);
+    this.name = 'ReadStalledError';
+    this.position = detail.position;
+    this.stallTimeoutMs = detail.stallTimeoutMs;
+  }
+}
+
 /**
  * A ranged-read (transport) failure that exhausted the reader's bounded retry
  * budget. It surfaces through `onError` → the byte-source's `controller.error`
@@ -707,6 +706,21 @@ export class ReadTransportError extends Error {
     this.expectedBytes = options.expectedBytes;
     this.position = options.position;
   }
+}
+
+/**
+ * The watchdog already emitted `read.stalled`; recognize its rejection through
+ * wrappers to avoid a second `read.error` and preserve the host recovery kind.
+ */
+export function isReadStalledError(error: unknown): boolean {
+  let current: unknown = error;
+  const seen = new Set<unknown>();
+  while (current instanceof Error && !seen.has(current)) {
+    if (current instanceof ReadStalledError) return true;
+    seen.add(current);
+    current = current.cause;
+  }
+  return false;
 }
 
 /**
@@ -761,21 +775,6 @@ function entryKey(objectId: string, offset: number, length: number): string {
 /** Scalar, log-safe rendering of a caught failure for a `read.retry` milestone. */
 function errorDescription(error: unknown): string {
   return redactUrls(error instanceof Error ? error.message : String(error));
-}
-
-/**
- * The watchdog already emitted `read.stalled`; recognize its rejection through
- * wrappers to avoid a second `read.error` and preserve the host recovery kind.
- */
-export function isReadStalledError(error: unknown): boolean {
-  let current: unknown = error;
-  const seen = new Set<unknown>();
-  while (current instanceof Error && !seen.has(current)) {
-    if (current instanceof ReadStalledError) return true;
-    seen.add(current);
-    current = current.cause;
-  }
-  return false;
 }
 
 function isStallWatchdogError(error: unknown): boolean {
