@@ -50,7 +50,7 @@ pnpm --filter @lumeweb/sia-session test:contracts
 pnpm --filter @lumeweb/sia-session test:package
 ```
 
-Use `pnpm --filter @lumeweb/sia-session format` to format package files. Run source checks before build-based checks; source tests and type checking must work without `dist/`. CI follows that order in `.github/workflows/sia-session.yml`.
+Use `pnpm --filter @lumeweb/sia-session format` to format package files. Run source checks before build-based checks; source tests and type checking must work without `dist/`. CI follows that order in the `unit` job of `.github/workflows/sia.yml`.
 
 Add a failing regression before fixing a reproducible lifecycle defect. Cover reentrant ordering and throwing supplied methods when they affect cleanup. For type-only refactors, check emitted contracts and preserve runtime output. Do not weaken tests or patch installed dependencies to obtain passing results.
 
