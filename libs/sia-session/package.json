@@ -1,6 +1,6 @@
 {
   "name": "@lumeweb/sia-session",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Shares one Sia SDK among many callers and lets its owner replace or close it without breaking work that is already running",
   "license": "MIT",
   "type": "module",

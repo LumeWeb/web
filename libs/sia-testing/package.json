@@ -1,6 +1,6 @@
 {
   "name": "@lumeweb/sia-testing",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Fixtures and a mock Sia backend for testing an app without a network",
   "license": "MIT",
   "type": "module",
