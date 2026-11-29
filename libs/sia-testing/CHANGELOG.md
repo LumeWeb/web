@@ -1,3 +1,9 @@
+## 0.0.3 (2026-11-29)
+
+### Fixes
+
+- The vitest peer now requires 5.1.2 or newer.
+
 ## 0.0.2 (2026-11-28)
 
 ### Fixes
