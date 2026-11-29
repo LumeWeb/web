@@ -148,8 +148,6 @@ jobs:
         run: pnpm --filter=@lumeweb/sia-testing test:vitest-browser
       - name: "testing: playwright"
         run: pnpm --filter=@lumeweb/sia-testing test:browser
-      - name: "video: playback tests"
-        run: pnpm --filter=@lumeweb/sia-video-source test:browser
       - name: "video: mock playback"
         run: pnpm --filter=@lumeweb/sia-video-source test:e2e:mock
       - name: "video: mock types"
@@ -169,6 +167,27 @@ jobs:
         with:
           name: demo-playback-failures
           path: apps/sia-video-demo/test-results/
+          if-no-files-found: ignore
+
+  video-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/sia-setup
+      - name: Install ${{ matrix.browser }}
+        run: pnpm --filter=@lumeweb/sia-testing exec playwright install --with-deps ${{ matrix.browser }}
+      - name: "video: playback tests (${{ matrix.browser }})"
+        run: pnpm --filter=@lumeweb/sia-video-source test:browser:${{ matrix.browser }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: video-playback-failures-${{ matrix.browser }}
+          path: libs/sia-video-source/test-results/
           if-no-files-found: ignore
 
   browser-access:
