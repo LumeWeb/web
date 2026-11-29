@@ -4,13 +4,20 @@ A Vite and React demo that plays video from Sia through `@lumeweb/sia-video-sour
 
 ## Run the demo
 
-Install the workspace dependencies, then start the dev server from this directory:
+From the repository root, install the workspace and build the libraries the demo imports, since the demo resolves them through their `dist` exports:
+
+```sh
+pnpm install
+pnpm build
+```
+
+Then start the dev server from this directory:
 
 ```sh
 pnpm dev
 ```
 
-The server listens on `http://127.0.0.1:5180/`, and `pnpm build` produces a production bundle that `pnpm preview` serves on port 4180. `pnpm test` runs the unit tests, and `pnpm typecheck` and `pnpm lint` check the source.
+The server listens on `http://127.0.0.1:5180/`. In this directory, `pnpm build` produces a production bundle that `pnpm preview` serves on port 4180, `pnpm test` runs the unit tests, and `pnpm typecheck` and `pnpm lint` check the source.
 
 ## Account access
 
