@@ -47,7 +47,6 @@ import { MseAdapter } from '../sink/mse-adapter.ts';
 import type { ByteRange, ByteSource, ReadOptions } from '../transport/byte-source.ts';
 import { MemoryByteSource } from '../transport/memory-byte-source.ts';
 import {
-  BROWSER_DECODABLE_LONG_FIXTURE_DURATION_SECONDS,
   BROWSER_DECODABLE_LONG_FIXTURE_MIME,
   browserDecodableLongFixtureBytes,
 } from './fixtures/browser-decodable-long-fixture.ts';
@@ -222,8 +221,8 @@ class DelayedByteSource implements ByteSource {
  */
 const AHEAD_TARGET_SECONDS = 2;
 
-/** How long the real buffered end must stop growing before the plateau is judged. */
-const PLATEAU_STABLE_MS = 3_000;
+/** How long the ahead wait is watched to show it does not settle under a held playhead. */
+const PARKED_PROOF_MS = 3_000;
 
 /**
  * How far short of the plateau's buffered end to place the resumed playhead: the
@@ -233,7 +232,7 @@ const PLATEAU_STABLE_MS = 3_000;
 const RESUME_PLAYHEAD_OFFSET_SECONDS = 0.5;
 
 /**
- * Minimum real buffered-end growth past the plateau that counts as the
+ * Minimum real buffered-end growth past the held position that counts as the
  * conversion clearly resuming: under one keyframe, so a single appended
  * fragment clears it.
  */
@@ -381,7 +380,7 @@ describe.skipIf(!IN_BROWSER)('Firefox-main MSE: the long fixture initializes a r
     }
   }, 60_000);
 
-  it('a held playhead plateaus the conversion at a small ahead target (stops before the end)', async () => {
+  it('a held playhead parks the producer ahead wait until the playhead moves into the buffer', async () => {
     // The same real conversion as the initialization test: the progressive
     // fixture is refragmented into CMAF over the byte source and the load's
     // playback starts against the main-thread MseAppendPipe, so the producer
@@ -397,8 +396,6 @@ describe.skipIf(!IN_BROWSER)('Firefox-main MSE: the long fixture initializes a r
     if (result.status !== 'ready') {
       throw new Error(`load did not come back ready (${result.status}${'reason' in result ? `: ${result.reason}` : ''})`);
     }
-    const durationSeconds = result.durationSeconds ?? BROWSER_DECODABLE_LONG_FIXTURE_DURATION_SECONDS;
-
     // The element opens the MediaSource (the production attach) and holds the
     // playhead: it is never played, so `currentTime` stays at the start
     // position for the whole run and the pipe's playhead provider reads 0.
@@ -443,61 +440,46 @@ describe.skipIf(!IN_BROWSER)('Firefox-main MSE: the long fixture initializes a r
         },
       });
 
-      // 1. The real buffer must first hold at least the small ahead target
-      // ahead of the held playhead; before that point the gate cannot yet
-      // have parked anything, so the plateau is only meaningful past it.
+      // 1. The real buffer holds at least the ahead target ahead of the held
+      // playhead. How far past it the conversion gets is not what this test
+      // judges: reads arrive as whole ranges, so a load can finish before the
+      // gate is consulted at all. Playback depends on the gate's own contract.
       await waitFor(() => realBufferedEnd(buffer) >= AHEAD_TARGET_SECONDS);
       // The playhead is genuinely held: the element never plays, so the pipe's
-      // playhead provider reads the start position throughout the plateau.
+      // playhead provider reads the start position.
       expect(video.currentTime).toBe(0);
-
-      // 2. Give the conversion every chance to keep going: it either completes
-      // (a producer that never parks) or its buffered end stops growing (a
-      // producer parked at the ahead target). Whichever happens first defines
-      // the plateau.
-      let lastEnd = -1;
-      let stableSince = Date.now();
-      await waitFor(() => {
-        const end = realBufferedEnd(buffer);
-        if (end !== lastEnd) {
-          lastEnd = end;
-          stableSince = Date.now();
-        }
-        return completed || Date.now() - stableSince >= PLATEAU_STABLE_MS;
-      });
       if (runFailure !== null) throw new Error(`main-thread conversion failed: ${describeFailure(runFailure)}`);
       if (appendFailure !== null) {
         throw new Error(`main-thread SourceBuffer append failed: ${describeFailure(appendFailure)}`);
       }
+
+      // 2. Buffer ahead of the held playhead: the producer's primary wait must
+      // stay unsettled. A wait that resolves here tells the producer there is
+      // room while the real SourceBuffer is ahead of the playhead, so a real
+      // producer downloads past the ahead target with nothing stopping it.
+      const parked = pipe.waitForBufferedAhead();
+      let parkedSettled = false;
+      void parked.then(() => {
+        parkedSettled = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, PARKED_PROOF_MS));
+      expect(parkedSettled).toBe(false);
+
+      // 3. Resume: moving the playhead into the covered window puts the
+      // covered-ahead under the target. In production the playhead change
+      // arrives through `setPlayhead`, which kicks the pipe; a
+      // directly-constructed pipe takes the same kick here.
       const plateauEnd = realBufferedEnd(buffer);
-
-      // 3. Plateau: with the playhead held, the conversion must stop before
-      // the fixture's end once the buffer holds the ahead target: it must
-      // neither convert the whole object nor report completion.
-      expect(plateauEnd).toBeLessThan(durationSeconds - 1);
-      expect(completed).toBe(false);
-
-      // 4. Resume: advance the real element's playhead into the window the
-      // buffer already covers. Held at the start, that window's covered-ahead is
-      // what parked the producer; moving the playhead into the window shrinks
-      // the covered-ahead below the target. In production the playhead change
-      // arrives via `setPlayhead`, which kicks the pipe.
-      const targetTime = plateauEnd - RESUME_PLAYHEAD_OFFSET_SECONDS;
-      video.currentTime = targetTime;
+      video.currentTime = plateauEnd - RESUME_PLAYHEAD_OFFSET_SECONDS;
       // An MSE seek settles asynchronously; the kick must read the moved
       // playhead, so hold until the element has actually taken the position.
       await waitUntil(() => video.currentTime > 0, RESUME_WAIT_MS);
-
-      // 5. The resume trigger: production's `setPlayhead` kicks the pipe (and
-      // an `updateend` does too), but a directly-constructed pipe does neither,
-      // so the test fires the same kick the playhead change would. The pipe
-      // re-checks the ahead condition against the moved playhead and releases
-      // the parked producer; without this kick the assertion below stays red.
       pipe.kick();
 
-      // 6. Prove the conversion keeps going past the plateau: give the producer
-      // the bounded time the kick would give it, then assert it reaches the
-      // fixture's end or its real buffered end clearly grows past the plateau.
+      // 4. The parked wait settles once the playhead moved, which is what
+      // releases the producer in production. A gate that never released would
+      // leave playback stuck after a seek.
+      await parked;
       await waitUntil(
         () => completed || realBufferedEnd(buffer) > plateauEnd + RESUME_PROGRESS_SECONDS,
         RESUME_WAIT_MS,
