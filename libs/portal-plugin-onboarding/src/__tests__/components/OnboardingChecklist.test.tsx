@@ -219,7 +219,7 @@ describe("OnboardingChecklist", () => {
     });
 
     render(<OnboardingChecklist />);
-    await expect.element(page.getByTestId("step-subscribe")).toHaveTextContent("View plans");
+    await expect.element(page.getByTestId("step-subscribe")).toMatchTextContent("View plans");
   });
 
   it("shows 'Create site' CTA for hosting intent", async () => {
@@ -232,7 +232,7 @@ describe("OnboardingChecklist", () => {
     });
 
     render(<OnboardingChecklist />);
-    await expect.element(page.getByTestId("step-deploy")).toHaveTextContent("Create site");
+    await expect.element(page.getByTestId("step-deploy")).toMatchTextContent("Create site");
   });
 
   it("shows 'View plans' CTA when intent is null (default)", async () => {
@@ -245,6 +245,6 @@ describe("OnboardingChecklist", () => {
     });
 
     render(<OnboardingChecklist />);
-    await expect.element(page.getByTestId("step-subscribe")).toHaveTextContent("View plans");
+    await expect.element(page.getByTestId("step-subscribe")).toMatchTextContent("View plans");
   });
 });
