@@ -56,7 +56,7 @@ describe("AuthProviders (labeled provider stack + Sheet overflow)", () => {
 
     for (const name of ["Google", "Microsoft"]) {
       await expect
-        .element(page.getByText(`Continue with ${name}`))
+        .element(page.getByRole("button", { name: `Continue with ${name}` }))
         .toBeInTheDocument();
     }
 
@@ -83,7 +83,7 @@ describe("AuthProviders (labeled provider stack + Sheet overflow)", () => {
 
     for (const name of ["Google", "Microsoft"]) {
       await expect
-        .element(page.getByText(`Continue with ${name}`))
+        .element(page.getByRole("button", { name: `Continue with ${name}` }))
         .toBeInTheDocument();
     }
 
@@ -93,17 +93,19 @@ describe("AuthProviders (labeled provider stack + Sheet overflow)", () => {
     ).toBeNull();
 
     await expect
-      .element(page.getByText("More login options"))
+      .element(page.getByRole("button", { name: "More login options" }))
       .toBeInTheDocument();
 
     await page.getByRole("button", { name: "More login options" }).click();
 
     await expect
-      .element(page.getByText("Continue with Discord"))
+      .element(page.getByRole("button", { name: "Continue with Discord" }))
       .toBeInTheDocument();
     // unknown id humanized in the sheet too (with letter fallback)
     await expect
-      .element(page.getByText("Continue with Brand New Gitlab"))
+      .element(
+        page.getByRole("button", { name: "Continue with Brand New Gitlab" }),
+      )
       .toBeInTheDocument();
 
     const sheetChip = page
@@ -121,7 +123,7 @@ describe("AuthProviders (labeled provider stack + Sheet overflow)", () => {
 
     for (const name of ["Google", "Microsoft", "Steampunkops"]) {
       await expect
-        .element(page.getByText(`Continue with ${name}`))
+        .element(page.getByRole("button", { name: `Continue with ${name}` }))
         .toBeInTheDocument();
     }
 

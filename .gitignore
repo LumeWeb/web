@@ -29,6 +29,8 @@ node_modules
 /.sass-cache
 /connect.lock
 /coverage
+# vitest 5 keeps reports, attachments and screenshots under one root
+.vitest/
 .vitest-attachments
 __screenshots__
 /libpeerconnection.log
