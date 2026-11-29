@@ -179,6 +179,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/sia-setup
+      - name: Enlarge /dev/shm
+        run: sudo mount -o remount,size=4G /dev/shm
+      - name: Report memory
+        run: |
+          free -m
+          df -h /dev/shm
       - name: Install ${{ matrix.browser }}
         run: pnpm --filter=@lumeweb/sia-testing exec playwright install --with-deps ${{ matrix.browser }}
       - name: "video: playback tests (${{ matrix.browser }})"
