@@ -80,7 +80,6 @@ export default defineConfig({
         },
       },
       {
-        plugins: [nodePolyfills({ include: ["events", "stream", "string_decoder", "util", "process"] })],
         resolve: {
           alias: [
             { find: "@", replacement: path.resolve(__dirname, "./src") },
