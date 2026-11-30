@@ -49,9 +49,14 @@ jobs:
             wait
             round_crashes=$(grep -lE "page crashed|VITEST_BROWSER_CONNECTION_CLOSED" /tmp/round-$round-*.log 2>/dev/null | wc -l)
             crashes=$((crashes + round_crashes))
-            peak=$(ps -eo rss=,args= | grep contentproc | awk '{print int($1/1024)}' | sort -n | tail -1)
-            echo "round $round: crashed shards=$round_crashes content-process peak MB=$peak"
-            ps -eo rss=,args= | grep contentproc | awk '{print int($1/1024)}' | sort -n | tail -3
+            pids=$(pgrep -f "contentproc" | tr '\n' ' ')
+            peak=0
+            for pid in $pids; do
+              rss=$(awk '/VmHWM/ {print int($2/1024)}' /proc/$pid/status 2>/dev/null)
+              if [ -n "$rss" ] && [ "$rss" -gt "$peak" ]; then peak=$rss; fi
+            done
+            available=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
+            echo "round $round: crashed shards=$round_crashes content-process peak MB=$peak available MB=$available"
           done
           echo "=== ${{ matrix.name }}: crashes=$crashes other-failures=$other of $((ROUNDS * 4)) shard runs"
       - uses: actions/upload-artifact@v4
