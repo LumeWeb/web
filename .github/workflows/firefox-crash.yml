@@ -1,5 +1,9 @@
 name: firefox crash probe
 on:
+  pull_request:
+    paths:
+      - .github/workflows/firefox-crash.yml
+      - libs/sia-video-source/vitest.crash-probe.config.ts
   workflow_dispatch:
     inputs:
       rounds:
