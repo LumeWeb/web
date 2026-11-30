@@ -39,7 +39,19 @@ jobs:
           crashes=0
           other=0
           for round in $(seq 1 "$ROUNDS"); do
-            rm -f /tmp/round-$round-*.log /tmp/round-$round-*.exit
+            rm -f /tmp/round-$round-*.log /tmp/round-$round-*.exit /tmp/peak-$round.txt
+            (
+              while :; do
+                peak=0
+                for pid in $(pgrep -f contentproc); do
+                  rss=$(awk '/VmHWM/ {print int($2/1024)}' /proc/$pid/status 2>/dev/null)
+                  if [ -n "$rss" ] && [ "$rss" -gt "$peak" ]; then peak=$rss; fi
+                done
+                echo "$peak" >> /tmp/peak-$round.txt
+                sleep 2
+              done
+            ) &
+            sampler=$!
             for shard in 1 2 3 4; do
               (
                 pnpm --filter=@lumeweb/sia-video-source exec vitest run --config vitest.crash-probe.config.ts --shard=$shard/4 > /tmp/round-$round-$shard.log 2>&1
@@ -47,14 +59,10 @@ jobs:
               ) &
             done
             wait
+            kill $sampler 2>/dev/null
             round_crashes=$(grep -lE "page crashed|VITEST_BROWSER_CONNECTION_CLOSED" /tmp/round-$round-*.log 2>/dev/null | wc -l)
             crashes=$((crashes + round_crashes))
-            pids=$(pgrep -f "contentproc" | tr '\n' ' ')
-            peak=0
-            for pid in $pids; do
-              rss=$(awk '/VmHWM/ {print int($2/1024)}' /proc/$pid/status 2>/dev/null)
-              if [ -n "$rss" ] && [ "$rss" -gt "$peak" ]; then peak=$rss; fi
-            done
+            peak=$(sort -n /tmp/peak-$round.txt 2>/dev/null | tail -1)
             available=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
             echo "round $round: crashed shards=$round_crashes content-process peak MB=$peak available MB=$available"
           done
