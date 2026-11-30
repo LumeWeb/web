@@ -78,6 +78,7 @@ assert.equal((await withSiaRun({ backend: { app, kind: "mock" } }, async () => "
 for (const entry of ["", "/fixtures", "/model", "/sdk", "/msw/node", "/playwright"]) {
   await assert.rejects(import("@lumeweb/sia-testing" + entry), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
 }
+await assert.rejects(import("@lumeweb/sia-testing/vitest-browser"), (error) => /optional peer "vitest"/.test(error.message));
 for (const [entry, peer] of [["msw", "msw"], ["vitest", "vitest"]]) {
   await assert.rejects(import("@lumeweb/sia-testing/" + entry), (error) => error.code === "ERR_MODULE_NOT_FOUND" && error.message.includes(peer), entry + " must require the optional " + peer + " peer");
 }

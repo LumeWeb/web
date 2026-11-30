@@ -212,11 +212,71 @@ async function checkPackage(unpacked, directory) {
   await linkDependency(consumer, "vitest");
   runNode(consumer, ["with-msw.mjs"]);
   runNode(consumer, [tsc, "-p", "tsconfig.msw.json"]);
-  runNode(consumer, [join(dirname(require.resolve("vitest/package.json")), "vitest.mjs"), "run", "--config", "vitest.config.mjs"]);
+  runNode(consumer, [
+    join(dirname(require.resolve("vitest/package.json")), "vitest.mjs"),
+    "run",
+    "--config",
+    "vitest.config.mjs",
+  ]);
   await checkBrowser(consumer);
+  await checkVitestBrowserGraph(consumer);
   console.log(
     `packed consumer checks passed (${Object.keys(metadata.exports).length} explicit exports)`,
   );
+}
+
+/**
+ * The browser test entry reaches for Vitest and MSW at run time, so its graph is
+ * built with those two peers external and every other dependency held to the
+ * portable rules: no Node built-ins and no storage SDK code.
+ * @param {string} consumer
+ */
+async function checkVitestBrowserGraph(consumer) {
+  const { build } = await import("vite");
+  const builtins = new Set(
+    builtinModules.map((name) => name.replace(/^node:/, "")),
+  );
+  /** @param {string} id */
+  const rejectDependency = (id) => {
+    if (
+      id.startsWith("node:") ||
+      builtins.has(id) ||
+      /(?:^|[/\\])(?:@siafoundation|@vitest|@playwright|playwright|playwright-core)(?:[/\\]|$)|\.node(?:$|\?)/.test(
+        id,
+      )
+    ) {
+      throw new Error(`forbidden browser dependency ${id}`);
+    }
+  };
+  await build({
+    build: {
+      lib: {
+        entry: join(consumer, "vitest-browser.mjs"),
+        fileName: "vitest-browser",
+        formats: ["es"],
+      },
+      minify: false,
+      rollupOptions: {
+        external: (id) =>
+          id === "vitest" ||
+          id.startsWith("vitest/") ||
+          id === "msw" ||
+          id.startsWith("msw/"),
+      },
+      write: false,
+    },
+    configFile: false,
+    logLevel: "error",
+    plugins: [
+      {
+        enforce: "pre",
+        load: rejectDependency,
+        name: "packed-vitest-browser-boundary",
+        resolveId: rejectDependency,
+      },
+    ],
+    root: consumer,
+  });
 }
 
 /**
