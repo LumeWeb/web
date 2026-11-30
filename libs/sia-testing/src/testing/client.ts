@@ -17,32 +17,54 @@ export function createMockCalls(
   )
     throw new Error("Invalid mock connection");
   const lifetime = new AbortController();
-  const call = async (
+  /** Leaves the outcome to the caller; only `call` narrows failures itself. */
+  const send = (
     operation: string,
     query: Record<string, number | string>,
-    signal?: AbortSignal,
+    input: {
+      readonly body?: BodyInit;
+      readonly signal?: AbortSignal;
+      /** Cleanup requests still have to reach an endpoint after the client closed. */
+      readonly standalone?: boolean;
+    } = {},
   ) => {
-    lifetime.signal.throwIfAborted();
+    const { body, signal } = input;
     const url = new URL(
       `${encodeURIComponent(connection.client)}/${operation}`,
       root,
     );
     for (const [key, value] of Object.entries(query))
       url.searchParams.set(key, String(value));
-    const response = await fetch(url, {
+    return fetch(url, {
+      ...(body === undefined ? {} : { body }),
       headers: { authorization: `Bearer ${credential.keyHex}` },
+      ...(body === undefined ? {} : { method: "POST" }),
       redirect: "error",
-      signal: signal
-        ? AbortSignal.any([signal, lifetime.signal])
-        : lifetime.signal,
+      signal: input.standalone
+        ? (signal ?? new AbortController().signal)
+        : signal
+          ? AbortSignal.any([signal, lifetime.signal])
+          : lifetime.signal,
     });
+  };
+  const call = async (
+    operation: string,
+    query: Record<string, number | string>,
+    signal?: AbortSignal,
+  ) => {
+    lifetime.signal.throwIfAborted();
+    const response = await send(
+      operation,
+      query,
+      signal === undefined ? {} : { signal },
+    );
     if (!response.ok) {
       const value: unknown = await response.json();
       throw domainError(operation, value);
     }
     return response;
   };
-  return { call, lifetime };
+  return { call, lifetime, send };
 }
 export function createMockReader(
   connection: MockConnection,

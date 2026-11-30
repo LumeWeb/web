@@ -1,5 +1,6 @@
 /** Private share sessions bind tokens; one-use admissions reserve allowance before clients open upload sources. */
 import { endpointShutdown } from "./diagnostics.js";
+import { readJsonBody } from "./json-body.js";
 import { mockRuntime } from "./runtime.js";
 import type {
   ActorRef,
@@ -63,64 +64,6 @@ export function createApplicationTransport(
   function invalid(code = "invalid-input"): never {
     throw Object.assign(new Error("Invalid application request"), { code });
   }
-  async function json(
-    body: null | ReadableStream<Uint8Array>,
-    signal: AbortSignal,
-  ): Promise<Record<string, unknown>> {
-    signal.throwIfAborted();
-    if (!body) invalid();
-    const reader = body.getReader();
-    const chunks: Uint8Array[] = [];
-    let length = 0;
-    let cancellation: Promise<void> | undefined;
-    const failures: unknown[] = [];
-    let value: Record<string, unknown> | undefined;
-    const cancel = () => {
-      cancellation ??= reader.cancel(signal.reason);
-      void cancellation.catch(() => undefined);
-    };
-    signal.addEventListener("abort", cancel, { once: true });
-    try {
-      for (;;) {
-        signal.throwIfAborted();
-        const next = await reader.read();
-        signal.throwIfAborted();
-        if (next.done) break;
-        length += next.value.byteLength;
-        if (length > 16_384) invalid();
-        chunks.push(next.value);
-      }
-      const bytes = new Uint8Array(length);
-      let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.length;
-      }
-      const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-        invalid();
-      value = parsed as Record<string, unknown>;
-    } catch (error) {
-      failures.push(error);
-    } finally {
-      signal.removeEventListener("abort", cancel);
-      cancel();
-      try {
-        await cancellation;
-      } catch (error) {
-        if (!failures.includes(error)) failures.push(error);
-      } finally {
-        reader.releaseLock();
-      }
-    }
-    if (failures.length === 1) throw failures[0];
-    if (failures.length > 1)
-      throw new AggregateError(
-        failures,
-        "Application body read and cancellation failed",
-      );
-    return value!;
-  }
   async function execute(
     request: Request,
     operation: string,
@@ -163,7 +106,11 @@ export function createApplicationTransport(
         signal.removeEventListener("abort", abort);
       }
     }
-    const body = await json(bodyStream, signal);
+    const body = await readJsonBody(
+      bodyStream,
+      signal,
+      "Invalid application request",
+    );
     if (closed) invalid("closed");
     signal.throwIfAborted();
     if (operation.startsWith("app-share-")) {
