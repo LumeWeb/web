@@ -23,12 +23,7 @@ jobs:
           - name: baseline
             prefs: "{}"
             sandbox: ""
-          - name: no-sandbox
-            prefs: "{}"
-            sandbox: "1"
-          - name: jit-off
-            prefs: '{"javascript.options.ion":false,"javascript.options.baselinejit":false}'
-            sandbox: ""
+
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v5
@@ -53,9 +48,10 @@ jobs:
             done
             wait
             round_crashes=$(grep -lE "page crashed|VITEST_BROWSER_CONNECTION_CLOSED" /tmp/round-$round-*.log 2>/dev/null | wc -l)
-            round_other=$(grep -L "" /tmp/round-$round-*.log 2>/dev/null | wc -l)
             crashes=$((crashes + round_crashes))
-            echo "round $round: crashed shards=$round_crashes"
+            peak=$(ps -eo rss=,args= | grep contentproc | awk '{print int($1/1024)}' | sort -n | tail -1)
+            echo "round $round: crashed shards=$round_crashes content-process peak MB=$peak"
+            ps -eo rss=,args= | grep contentproc | awk '{print int($1/1024)}' | sort -n | tail -3
           done
           echo "=== ${{ matrix.name }}: crashes=$crashes other-failures=$other of $((ROUNDS * 4)) shard runs"
       - uses: actions/upload-artifact@v4
