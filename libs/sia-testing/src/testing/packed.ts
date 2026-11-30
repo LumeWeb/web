@@ -27,7 +27,7 @@ export interface PackedBackend {
   afterCommit(receipt: RequestReceipt): void;
   authorize(): void;
   before(
-    operation: "metadata" | "packed-add" | "packed-finalize" | "pin",
+    operation: "delete" | "metadata" | "packed-add" | "packed-finalize" | "pin",
     signal: AbortSignal,
     id?: string,
   ): Promise<RequestReceipt>;
@@ -148,7 +148,7 @@ export function createPackedSdk<P extends "browser" | "node">(
     return result;
   }
   async function effect<T>(
-    operation: "metadata" | "packed-add" | "packed-finalize" | "pin",
+    operation: "delete" | "metadata" | "packed-add" | "packed-finalize" | "pin",
     callSignal: AbortSignal,
     work: (receipt: RequestReceipt) => Promise<T> | T,
     id?: string,
@@ -160,7 +160,8 @@ export function createPackedSdk<P extends "browser" | "node">(
       authorize();
       const result = await work(receipt);
       receipt.committed = true;
-      if (operation === "pin") backend.afterCommit(receipt);
+      if (operation === "pin" || operation === "delete")
+        backend.afterCommit(receipt);
       receipt.status = "completed";
       return result;
     } catch (error) {
@@ -200,9 +201,10 @@ export function createPackedSdk<P extends "browser" | "node">(
       })();
       return closing;
     },
-    async deleteObject(id: string) {
-      authorize();
-      await backend.deleteObject(id);
+    deleteObject(id: string) {
+      return track(async () => {
+        await effect("delete", signal, () => backend.deleteObject(id), id);
+      });
     },
     object(id: string) {
       return Promise.resolve().then(() => {

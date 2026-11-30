@@ -66,7 +66,9 @@ it("objectEventSummaries pages account objects with opaque metadata and stable c
       // Summary metadata is a copy; mutating it cannot corrupt the stored object.
       firstEvent.object!.metadata[0] = 99;
       expect(
-        (await sdk.objectEventSummaries(null, 10))[0]!.object!.metadata[0],
+        (await sdk.objectEventSummaries(null, 10)).find(
+          (event) => event.id === first.id(),
+        )!.object!.metadata[0],
       ).toBe(7);
       await sdk.close();
     });
@@ -101,6 +103,48 @@ it("deletes surface as deleted events and refuse further reads", async () => {
       await expect(sdk.deleteObject(object.id())).rejects.toMatchObject({
         code: "not-found",
       });
+      await sdk.close();
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
+it("packed deletes join the mutation fault controls", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const actor = mock.actor("writer");
+      const sdk = mock.packedSdk({
+        access: run.ownerAccess,
+        as: actor,
+        maxBytes: 16,
+        maxObjects: 4,
+        platform: "browser",
+      });
+      const object = await uploadPacked(sdk, [1, 2, 3]);
+      const hold = mock.mutationFaults.hold({
+        actor,
+        operation: "delete",
+        stage: "beforeCommit",
+      });
+      const deleting = sdk.deleteObject(object.id()).then(
+        () => "deleted" as const,
+        () => "failed" as const,
+      );
+      await hold.started();
+      expect(
+        await Promise.race([
+          deleting.then(() => "settled" as const),
+          new Promise((resolve) => setTimeout(() => resolve("held"), 50)),
+        ]),
+      ).toBe("held");
+      hold.release();
+      expect(await deleting).toBe("deleted");
+      const events = await sdk.objectEventSummaries(null, 10);
+      expect(events.find((event) => event.id === object.id())!.deleted).toBe(
+        true,
+      );
       await sdk.close();
     });
   } finally {

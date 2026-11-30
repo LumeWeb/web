@@ -505,13 +505,15 @@ owner reader return detached copies after pinning. Local changes alone do not
 change stored metadata. Concurrent metadata calls follow commit order.
 Publication remains explicit.
 
-`mutationFaults` accepts `packed-add`, `packed-finalize` and `metadata` with
-`stage: "beforeCommit"` and optional original actor. Add controls run after
-collection, finalize controls run before each result's staging (once for an
-empty batch), and metadata controls run before the metadata effect. Existing
-`pin` holds, failures and reply losses also apply. These selectors do not accept
-packed object IDs as authority. Existing application upload `beforeCommit`
-still runs after collection and hashing.
+`mutationFaults` accepts `delete`, `packed-add`, `packed-finalize` and
+`metadata` with `stage: "beforeCommit"` and optional original actor. Add
+controls run after collection, finalize controls run before each result's
+staging (once for an empty batch), metadata controls run before the metadata
+effect, and delete controls run before the deletion. Existing `delete` and
+`pin` holds, failures and reply losses also apply to the packed session's own
+deletes and pins. These selectors do not accept packed object IDs as
+authority. Existing application upload `beforeCommit` still runs after
+collection and hashing.
 
 Only one add or finalize may run per upload; overlap rejects with `code: "busy"`.
 A failed add permits another add. Finalize is one-shot, including failure.
