@@ -22,10 +22,13 @@ jobs:
         include:
           - name: baseline
             prefs: "{}"
+            sandbox: ""
+          - name: no-sandbox
+            prefs: "{}"
+            sandbox: "1"
           - name: jit-off
             prefs: '{"javascript.options.ion":false,"javascript.options.baselinejit":false}'
-          - name: no-fission
-            prefs: '{"fission.autostart":false,"fission.webContentIsolationStrategy":0}'
+            sandbox: ""
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v5
@@ -35,18 +38,26 @@ jobs:
       - name: Probe
         env:
           SIA_FIREFOX_PREFS: ${{ matrix.prefs }}
-          ROUNDS: ${{ inputs.rounds || '8' }}
+          MOZ_DISABLE_CONTENT_SANDBOX: ${{ matrix.sandbox }}
+          ROUNDS: ${{ inputs.rounds || '4' }}
         run: |
           crashes=0
           other=0
           for round in $(seq 1 "$ROUNDS"); do
-            log="/tmp/round-$round.log"
-            if ! pnpm --filter=@lumeweb/sia-video-source exec vitest run --config vitest.crash-probe.config.ts --shard=1/8 > "$log" 2>&1; then
-              if grep -qE "page crashed|VITEST_BROWSER_CONNECTION_CLOSED" "$log"; then crashes=$((crashes+1)); else other=$((other+1)); fi
-            fi
-            echo "round $round done"
+            rm -f /tmp/round-$round-*.log /tmp/round-$round-*.exit
+            for shard in 1 2 3 4; do
+              (
+                pnpm --filter=@lumeweb/sia-video-source exec vitest run --config vitest.crash-probe.config.ts --shard=$shard/4 > /tmp/round-$round-$shard.log 2>&1
+                echo $? > /tmp/round-$round-$shard.exit
+              ) &
+            done
+            wait
+            round_crashes=$(grep -lE "page crashed|VITEST_BROWSER_CONNECTION_CLOSED" /tmp/round-$round-*.log 2>/dev/null | wc -l)
+            round_other=$(grep -L "" /tmp/round-$round-*.log 2>/dev/null | wc -l)
+            crashes=$((crashes + round_crashes))
+            echo "round $round: crashed shards=$round_crashes"
           done
-          echo "=== ${{ matrix.name }}: crashes=$crashes other-failures=$other of $ROUNDS"
+          echo "=== ${{ matrix.name }}: crashes=$crashes other-failures=$other of $((ROUNDS * 4)) shard runs"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
