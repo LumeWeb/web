@@ -129,7 +129,12 @@ beforeEach(async () => {
       interface MutationSelector { actor?: object; operation: "delete" | "pin" | "upload"; stage: "beforeCommit"; }
       interface Hold { release(): void; started(): Promise<{actorLabel: string}>; cancelled(): Promise<{actorLabel: string}>; }
       declare const packedBrand: unique symbol;
-      export interface PackedAppKey { readonly [packedBrand]: "key"; }
+      export interface MockObjectsCursor { id: string; after: Date; }
+      export interface MockObjectSummary { createdAt: Date; id: string; metadata: Uint8Array; size: number; updatedAt: Date; }
+      export interface MockObjectEventSummary { deleted: boolean; id: string; object: MockObjectSummary | undefined; updatedAt: Date; }
+      export interface MockObjectView { createdAt(): Date; id(): string; metadata(): Uint8Array; size(): number; updatedAt(): Date; }
+      export interface MockAccount { accountKey: string; app: { description: string; id: string; logoUrl: string | undefined; name: string; serviceUrl: string | undefined }; lastUsed: Date; maxPinnedData: number; pinnedData: number; pinnedSize: number; ready: boolean; remainingStorage: number; }
+      export interface PackedAppKey { readonly [packedBrand]: "key"; publicKey(): string; }
       export interface PackedObject { readonly [packedBrand]: "object"; id(): string; updateMetadata(bytes: Uint8Array): void; seal(key: PackedAppKey): void; }
       export interface PackedOptions { dataShards?: number; parityShards?: number; maxBufferedSlabs?: number; }
       export declare class MockPinnedObject {
@@ -140,7 +145,11 @@ beforeEach(async () => {
         free(): void;
       }
       export interface PackedSdk<P extends "node" | "browser"> {
+        account(): Promise<MockAccount>;
         appKey(): PackedAppKey;
+        deleteObject(id: string): Promise<void>;
+        object(id: string): Promise<MockObjectView>;
+        objectEventSummaries(cursor: MockObjectsCursor | null | undefined, limit: number): Promise<MockObjectEventSummary[]>;
         pinObject(object: PackedObject): Promise<void>;
         updateObjectMetadata(object: PackedObject): Promise<void>;
         close(): Promise<void>;

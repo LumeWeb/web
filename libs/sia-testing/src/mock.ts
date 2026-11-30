@@ -7,6 +7,16 @@ export type {
 } from "./testing/mutations.js";
 
 export type {
+  MockAccount,
+  MockAccountApp,
+  MockObjectEventSummary,
+  MockObjectsCursor,
+  MockObjectState,
+  MockObjectSummary,
+  MockObjectView,
+} from "./testing/object-events.js";
+
+export type {
   PackedAppKey,
   PackedObject,
   PackedOptions,
@@ -14,7 +24,6 @@ export type {
   PackedSdkOptions,
   PackedUpload,
 } from "./testing/packed.js";
-
 export { PackedFinalizeError } from "./testing/packed.js";
 export { MockPinnedObject } from "./testing/sdk-upload.js";
 export type { UploadSdk, UploadSdkOptions } from "./testing/sdk-upload.js";

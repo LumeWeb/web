@@ -539,6 +539,34 @@ The surface is not assignable to full native nominal classes. Package checks
 separately check the consumed Node/browser 0.2.0 signatures and the intentional
 seal output omission; no compatibility with SDK 0.0.12 is established.
 
+### Object reads from a packed session
+
+The packed session answers the SDK 0.2 read primitives under the same owner
+grant: `account()`, `object(id)`, `objectEventSummaries(cursor, limit)`,
+`deleteObject(id)` and `appKey().publicKey()`. Reads cover every object in the
+run's store, including objects written by managed, application and sibling
+packed uploads. All methods reject; none throws synchronously.
+
+`objectEventSummaries` derives one event per object from the store: `updatedAt`
+follows the last committed metadata write or deletion, and a deleted object
+remains as a `deleted: true` event without an `object` summary. Pages order by
+`updatedAt` then id and resume strictly after the cursor's `(after, id)`
+position, so a cursor keeps its place even when its event has since changed; a
+crafted cursor filters purely by position. `limit` must be a safe non-negative
+integer. Summary and view metadata are opaque `Uint8Array` copies: the mock
+never decodes application metadata, and mutating a returned copy cannot corrupt
+stored state. `object(id)` returns a live view shaped like `PinnedObject`
+(`id()`, `metadata()`, `size()`, `createdAt()`, `updatedAt()`) without slabs or
+downloads, and rejects with `code: "not-found"` for deleted or unknown ids.
+
+`deleteObject(id)` deletes through the same network path as application
+deletes, marks the store record at commit time and rejects with
+`code: "not-found"` for a second call. `account()` mirrors the SDK `Account`
+shape: `accountKey` is the run id, `app` comes from the run's application
+definition, and the pinned statistics are simulated from run limits and
+committed bytes. `appKey().publicKey()` returns `ed25519:` plus the access
+credential's hex id; it is a stable identifier, never real key material.
+
 ### Chunked fixtures and collection controls
 
 `chunkedFixture({ name, sizeBytes, chunkSizeBytes, pattern })`, exported by

@@ -89,6 +89,16 @@ export async function typedPackedConsumer(run: import("@lumeweb/sia-testing/mock
     object.seal({ id: "key" });
     void result;
   }
+  const account = await sdk.account();
+  const appId: string = account.app.id;
+  const events = await sdk.objectEventSummaries(null, 10);
+  const deleted: boolean = events[0]!.deleted;
+  const view = await sdk.object(events[0]!.id);
+  const size: number = view.size();
+  await sdk.deleteObject(view.id());
+  const key: string = sdk.appKey().publicKey();
+  const total: number = appId.length + size + key.length + (deleted ? 1 : 0);
+  void total;
   await sdk.close();
   return wrongCount;
 }

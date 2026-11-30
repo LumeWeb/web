@@ -3,6 +3,7 @@ import type { FinishedPayload } from "../sdk/payload-store.js";
 import { collectPayload } from "./streaming-source.js";
 /** Managed mock runs bind readers to owner or recipient access and clean only their own fixtures. */
 import { createPackedSdk } from "./packed.js";
+import type { MockObjectState } from "./object-events.js";
 import { createUploadSdk } from "./sdk-upload.js";
 import { digest } from "./files.js";
 import { boundedByteView } from "./byte-view.js";
@@ -32,6 +33,7 @@ import { createMockAuthentication, fixturePhrase } from "./authentication.js";
 import { type MockCredential, registerRuntime } from "./runtime.js";
 import type {
   ActorRef,
+  AppDefinition,
   ApplicationShareRef,
   ApplicationShareTarget,
   BrowserAccess,
@@ -54,6 +56,7 @@ export { bytesFixture } from "./files.js";
 
 interface Context {
   abort: AbortController;
+  app: AppDefinition;
   authentication?: ReturnType<typeof createMockAuthentication>;
   cleanup?: Promise<void>;
   cleanupErrors: unknown[];
@@ -80,10 +83,12 @@ interface Grant {
   key: null | string;
 }
 interface ObjectRecord {
+  createdAt: Date;
   deleted: boolean;
   deletion?: Promise<void>;
   handle: TestObject;
   metadata: Uint8Array;
+  updatedAt: Date;
 }
 interface ShareGrantRecord {
   actor: ActorRef;
@@ -672,6 +677,7 @@ export function createMockSiaWithBackend(
                   receipt.committed = true;
                   record.deleted = true;
                   record.metadata = new Uint8Array();
+                  record.updatedAt = now();
                 };
                 if (context.network!.model.object(context.id, record.handle.id))
                   await context.sdk!.deleteObject(record.handle.id, {
@@ -777,7 +783,10 @@ export function createMockSiaWithBackend(
                       if (record.deleted)
                         throw failure("not-found", "Object is missing");
                       return () => {
-                        if (metadata !== undefined) record.metadata = metadata;
+                        if (metadata !== undefined) {
+                          record.metadata = metadata;
+                          record.updatedAt = now();
+                        }
                         receipt.committed = true;
                       };
                     },
@@ -947,9 +956,11 @@ export function createMockSiaWithBackend(
                       sizeBytes: bytes.length,
                     }) as TestObject;
                     const record = {
+                      createdAt: now(),
                       deleted: false,
                       handle: internal,
                       metadata,
+                      updatedAt: now(),
                     };
                     object = Object.freeze({ id }) as ApplicationObject;
                     const binding = { context, record };
@@ -1187,6 +1198,28 @@ export function createMockSiaWithBackend(
       return createPackedSdk(
         { access: handle, as: actor, maxBytes, maxObjects, platform },
         {
+          account() {
+            authorize();
+            const app = context.app;
+            const bytes = context.uploadedBytes;
+            const quota = context.limits.maxLogicalUploadBytes;
+            return {
+              accountKey: context.id,
+              app: {
+                description: app.description,
+                id: app.id,
+                logoUrl: undefined,
+                name: app.name,
+                serviceUrl: app.serviceUrl,
+              },
+              lastUsed: now(),
+              maxPinnedData: quota,
+              pinnedData: bytes,
+              pinnedSize: bytes,
+              ready: true,
+              remainingStorage: Math.max(0, quota - bytes),
+            };
+          },
           afterCommit: (receipt) => mutations.afterCommit(receipt),
           authorize,
           before: (operation, signal, id) =>
@@ -1197,14 +1230,60 @@ export function createMockSiaWithBackend(
           },
           collect: (signal, work) =>
             mutations.collect(actor, "packed-add", signal, work),
+          async deleteObject(id) {
+            authorize();
+            const record = context.objects.get(id);
+            if (
+              !record ||
+              record.deleted ||
+              !context.network!.model.object(context.id, id)
+            )
+              throw failure("not-found", "Object is missing");
+            await context.sdk!.deleteObject(id, {
+              prepareCommit: () => {
+                authorize();
+                return () => {
+                  record.deleted = true;
+                  record.metadata = new Uint8Array();
+                  record.updatedAt = now();
+                };
+              },
+              signal: context.signal,
+            });
+          },
           metadata(id, bytes) {
             authorize();
             const record = context.objects.get(id)!;
             if (record.deleted) throw failure("not-found", "Object is missing");
             record.metadata = bytes;
+            record.updatedAt = now();
+          },
+          objectStates() {
+            authorize();
+            const states: MockObjectState[] = [];
+            for (const record of context.objects.values()) {
+              if (
+                !record.deleted &&
+                !context.network!.model.object(context.id, record.handle.id)
+              )
+                continue;
+              states.push({
+                createdAt: record.createdAt,
+                deleted: record.deleted,
+                id: record.handle.id,
+                metadata: record.metadata,
+                size: record.handle.sizeBytes,
+                updatedAt: record.updatedAt,
+              });
+            }
+            return states;
           },
           async pin(id, signal) {
             await context.sdk!.pinObject({ id: () => id }, { signal });
+          },
+          publicKey() {
+            authorize();
+            return `ed25519:${grant.credential.keyHex}`;
           },
           register: (close) => {
             context.transportCleanup.add(close);
@@ -1267,9 +1346,11 @@ export function createMockSiaWithBackend(
                       sizeBytes: bytes.length,
                     }) as TestObject;
                     const record = {
+                      createdAt: now(),
                       deleted: false,
                       handle,
                       metadata: new Uint8Array(),
+                      updatedAt: now(),
                     };
                     return () => {
                       context.objects.set(id, record);
@@ -1519,6 +1600,7 @@ export function createMockSiaWithBackend(
       const abort = new AbortController();
       const context: Context = {
         abort,
+        app: runOptions.app,
         cleanupErrors: [],
         credentials: new Set(),
         id,
@@ -1572,6 +1654,7 @@ export function createMockSiaWithBackend(
                 .then(() => {
                   record.deleted = true;
                   record.metadata = new Uint8Array();
+                  record.updatedAt = now();
                 }));
               try {
                 await deletion;
@@ -1668,7 +1751,13 @@ export function createMockSiaWithBackend(
                     sha256: token.sha256,
                     sizeBytes: token.length,
                   }) as TestObject;
-                  const record = { deleted: false, handle, metadata };
+                  const record = {
+                    createdAt: now(),
+                    deleted: false,
+                    handle,
+                    metadata,
+                    updatedAt: now(),
+                  };
                   const sdk = context.payload.network.createSdk({
                     accountId: context.id,
                   });
@@ -1720,7 +1809,13 @@ export function createMockSiaWithBackend(
                 sha256: file.sha256,
                 sizeBytes: bytes.byteLength,
               }) as TestObject;
-              const record = { deleted: false, handle, metadata };
+              const record = {
+                createdAt: now(),
+                deleted: false,
+                handle,
+                metadata,
+                updatedAt: now(),
+              };
               context.objects.set(handle.id, record);
               objects.set(handle, { context, record });
               const uploaded = await context.sdk!.upload(bytes, {
