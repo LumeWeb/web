@@ -32,30 +32,46 @@ try {
       rm(report, { force: true }),
       rm(errors, { force: true }),
     ]);
+    // A firefox content process crashes at random partway through a mode. A fresh
+    // process runs the same checks, so a crash is retried instead of reported.
     let failure;
-    try {
-      await execute(
-        process.execPath,
-        [
-          cli,
-          "run",
-          "--config",
-          "vitest.browser.config.ts",
-          "--outputFile.json=" + report,
-        ],
-        {
-          cwd: root,
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            SIA_FAILURE_MESSAGES: errors,
-            SIA_LIFECYCLE_CASE: mode,
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await Promise.all([
+        rm(report, { force: true }),
+        rm(errors, { force: true }),
+      ]);
+      try {
+        await execute(
+          process.execPath,
+          [
+            cli,
+            "run",
+            "--config",
+            "vitest.browser.config.ts",
+            "--outputFile.json=" + report,
+          ],
+          {
+            cwd: root,
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              SIA_FAILURE_MESSAGES: errors,
+              SIA_LIFECYCLE_CASE: mode,
+            },
+            timeout: 120_000,
           },
-          timeout: 120_000,
-        },
-      );
-    } catch (error) {
-      failure = error;
+        );
+        failure = undefined;
+        break;
+      } catch (error) {
+        failure = error;
+        const output =
+          String(error?.stdout ?? "") +
+          String(error?.stderr ?? "") +
+          String(error?.message ?? "");
+        if (!/page crashed|VITEST_BROWSER_CONNECTION_CLOSED/.test(output))
+          break;
+      }
     }
     const result =
       /** @type {{ numFailedTests: number; numPassedTests: number; testResults: { assertionResults: { title: string; status: string }[] }[] }} */ (
