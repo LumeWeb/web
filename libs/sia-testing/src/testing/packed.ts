@@ -38,6 +38,7 @@ export interface PackedBackend {
   ): Promise<T>;
   deleteObject(id: string): Promise<void>;
   metadata(id: string, bytes: Uint8Array): void;
+  objectState(id: string): MockObjectState | undefined;
   objectStates(): readonly MockObjectState[];
   pin(id: string, signal: AbortSignal): Promise<void>;
   publicKey(): string;
@@ -205,9 +206,7 @@ export function createPackedSdk<P extends "browser" | "node">(
       return track(async () => {
         // A missing or deleted object must fail before a receipt exists, so a
         // retry cannot consume a mutationFaults hold or failure selector.
-        const state = backend
-          .objectStates()
-          .find((candidate) => candidate.id === id);
+        const state = backend.objectState(id);
         if (!state || state.deleted)
           throw fail("not-found", "Object is missing");
         await effect("delete", signal, () => backend.deleteObject(id), id);
@@ -216,9 +215,7 @@ export function createPackedSdk<P extends "browser" | "node">(
     object(id: string) {
       return Promise.resolve().then(() => {
         authorize();
-        const state = backend
-          .objectStates()
-          .find((candidate) => candidate.id === id);
+        const state = backend.objectState(id);
         if (!state || state.deleted)
           throw fail("not-found", "Object is missing");
         return objectView(state);

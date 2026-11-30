@@ -246,6 +246,16 @@ export function createMockSiaWithBackend(
   function environmentOpen(): void {
     if (closed) throw failure("closed", "Mock environment is closed");
   }
+  function objectState(record: ObjectRecord): MockObjectState {
+    return {
+      createdAt: record.createdAt,
+      deleted: record.deleted,
+      id: record.handle.id,
+      metadata: record.metadata,
+      size: record.handle.sizeBytes,
+      updatedAt: record.updatedAt,
+    };
+  }
   function access(
     context: Context,
     key: null | string,
@@ -1258,6 +1268,17 @@ export function createMockSiaWithBackend(
             record.metadata = bytes;
             record.updatedAt = now();
           },
+          objectState(id) {
+            authorize();
+            const record = context.objects.get(id);
+            if (
+              !record ||
+              (!record.deleted &&
+                !context.network!.model.object(context.id, id))
+            )
+              return undefined;
+            return objectState(record);
+          },
           objectStates() {
             authorize();
             const states: MockObjectState[] = [];
@@ -1267,14 +1288,7 @@ export function createMockSiaWithBackend(
                 !context.network!.model.object(context.id, record.handle.id)
               )
                 continue;
-              states.push({
-                createdAt: record.createdAt,
-                deleted: record.deleted,
-                id: record.handle.id,
-                metadata: record.metadata,
-                size: record.handle.sizeBytes,
-                updatedAt: record.updatedAt,
-              });
+              states.push(objectState(record));
             }
             return states;
           },
