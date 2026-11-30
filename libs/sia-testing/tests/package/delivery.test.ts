@@ -237,6 +237,8 @@ beforeEach(async () => {
       }
       return mock.run(options, use);
     };`,
+    "vitest-browser.d.ts": `import type { TestAPI } from "vitest"; export interface SiaBrowserFixtures { readonly sia: unknown } export type SiaBrowserTest = TestAPI<SiaBrowserFixtures>; export declare function createSiaBrowserTest(options: unknown): SiaBrowserTest;`,
+    "vitest-browser.js": `const load = async (name, specifier) => { try { return await import(specifier); } catch (error) { throw new Error('@lumeweb/sia-testing/vitest-browser needs the optional peer "' + name + '". Install it in the project that runs the browser tests.', { cause: error }); } }; const { test } = await load("vitest", "vitest"); export const createSiaBrowserTest = () => test.extend({ sia: async ({}, use) => { await use({}); } });`,
     "vitest.d.ts": `import type { TestAPI } from "vitest"; import type { MockRun } from "./mock.js"; export interface SiaTestFixtures { readonly sia: MockRun } export type SiaTest = TestAPI<SiaTestFixtures>; export declare function createSiaTest(options: unknown): SiaTest;`,
     "vitest.js": `import {test} from "vitest"; export const createSiaTest = () => test.extend({ sia: async ({}, use) => { await use({}); } });`,
   };
@@ -277,7 +279,7 @@ function check(
 test("delivers mock entries without npm installation", () => {
   const result = check();
   expect(result.output).toContain(
-    "packed consumer checks passed (7 explicit exports)",
+    "packed consumer checks passed (8 explicit exports)",
   );
   expect(result.status).toBe(0);
 }, 60000);

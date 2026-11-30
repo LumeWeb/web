@@ -1,0 +1,3 @@
+/** Keeps the browser test entry reachable so the packed graph check resolves it. */
+import * as vitestBrowser from "@lumeweb/sia-testing/vitest-browser";
+console.log(vitestBrowser);

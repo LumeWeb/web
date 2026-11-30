@@ -10,6 +10,7 @@ export default defineConfig(
       "src/http.ts",
       "src/msw.ts",
       "src/vitest.ts",
+      "src/vitest-browser.ts",
       "src/testing/live/agent.ts",
     ],
     {

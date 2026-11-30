@@ -56,14 +56,15 @@ Applications can edit mock shares only through explicit per-share grants. `run.s
 
 ## Choose an entry
 
-| Entry     | Use it for                                                               |
-| --------- | ------------------------------------------------------------------------ |
-| `/mock`   | Portable byte fixtures, direct application ports, and driver controls    |
-| `/node`   | Owned callback runs, local files, and explicitly consented live profiles |
-| `/vitest` | Native Vitest fixtures with a portable mock run per using test           |
-| `/client` | Fetch-backed application ports and mock sign-in                          |
-| `/http`   | An optional owned loopback listener over a mock                          |
-| `/msw`    | An optional interceptor at an explicit base URL over a mock              |
+| Entry             | Use it for                                                               |
+| ----------------- | ------------------------------------------------------------------------ |
+| `/mock`           | Portable byte fixtures, direct application ports, and driver controls    |
+| `/node`           | Owned callback runs, local files, and explicitly consented live profiles |
+| `/vitest`         | Native Vitest fixtures with a portable mock run per using test           |
+| `/client`         | Fetch-backed application ports and mock sign-in                          |
+| `/http`           | An optional owned loopback listener over a mock                          |
+| `/msw`            | An optional interceptor at an explicit base URL over a mock              |
+| `/vitest-browser` | Vitest browser fixtures that put the mock behind the page's `fetch`      |
 
 No Vitest plugin is required, and MSW and Vitest are optional peers. Portable mock and client imports contain no Node, test-runner, or storage SDK runtime. HTTP and MSW speak a synthetic fixture protocol, not native Indexd. The package does not deploy services or fund accounts.
 
@@ -120,6 +121,56 @@ Caller-created controllers can cancel individual reads without closing the reade
 Cancellation cannot force an unrelated user promise to settle, so await your work and make callbacks cooperate with cancellation. Application and owner-share ports cancel and join their pending calls on close. For both direct and fetch-backed readers, `close()` aborts requests without waiting for those calls to settle. Close a fetch application client in `finally` to join its local upload collector, because backend teardown cannot synchronously stop collection in a remote client.
 
 ## Test in a browser
+
+`createSiaBrowserTest` from `/vitest-browser` puts the mock behind the page's own `fetch`. It builds the mock with `createMockSia`, the endpoint with `createMockHandlers`, and hands your app the endpoint URL, the client path segment it answers on, and the credential that `endpoint.connection({ access, as })` mints. One `setupWorker` serves the whole test file, because a browser keeps one service-worker registration per origin; each test still gets a fresh mock and a fresh endpoint. Teardown closes the endpoint, then the mock, and runs when the test body, an assertion, or a dependent fixture throws.
+
+Serve MSW's worker script from your browser config. MSW 3 serves it out of the installed package and writes nothing into the project:
+
+```ts
+import { defineConfig } from "vitest/config";
+import { playwright } from "@vitest/browser-playwright";
+import { msw } from "msw/vite";
+
+export default defineConfig({
+  plugins: [msw({ mode: "worker-only" })],
+  test: {
+    browser: {
+      enabled: true,
+      headless: true,
+      provider: playwright(),
+      instances: [{ browser: "chromium" }],
+    },
+  },
+});
+```
+
+MSW 2 ships the script inside the package. Resolve `msw/mockServiceWorker.js` and serve it at `/mockServiceWorker.js` from the same config.
+
+`sia.url` is `${baseUrl}sia-test/`, `sia.client` is the path segment the endpoint answers on, and `sia.credential` is the bearer it accepts:
+
+```ts
+import { expect } from "vitest";
+import { createSiaBrowserTest } from "@lumeweb/sia-testing/vitest-browser";
+
+const siaTest = createSiaBrowserTest({
+  app: {
+    description: "Browser tests",
+    id: "a".repeat(64),
+    name: "Browser",
+    serviceUrl: "https://example.invalid",
+  },
+});
+
+siaTest("lists objects through the page endpoint", async ({ sia }) => {
+  const response = await fetch(`${sia.url}${sia.client}/objects?offset=0&limit=1`, { headers: { authorization: `Bearer ${sia.credential.keyHex}` } });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toHaveProperty("objects");
+});
+```
+
+`access` and `as` default to `run.ownerAccess` and `mock.actor("browser")`. Pass a `BrowserAccess` or `ActorRef`, or a function of the fresh run such as `access: ({ run }) => run.auth.registrationAccess`, when the connection needs another one. `baseUrl` defaults to `https://sia.mock/`. `limits` and `options` go to `createMockSia`, and `workerOptions` goes to `setupWorker().start()`, which already sets `onUnhandledRequest: "bypass"`.
+
+Outside a browser, `createSiaBrowserTest` throws at construction, so Node tests keep using `createSiaTest` from `/vitest`. MSW and Vitest stay optional peers: the entry imports each one when it runs and names the missing peer in the error.
 
 Playwright tests compose the public `/node` `withSiaRun` with `/http` `startMockServer` through `test.extend`. There is no Playwright entry point in this package.
 
