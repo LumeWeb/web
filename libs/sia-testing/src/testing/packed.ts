@@ -203,6 +203,13 @@ export function createPackedSdk<P extends "browser" | "node">(
     },
     deleteObject(id: string) {
       return track(async () => {
+        // A missing or deleted object must fail before a receipt exists, so a
+        // retry cannot consume a mutationFaults hold or failure selector.
+        const state = backend
+          .objectStates()
+          .find((candidate) => candidate.id === id);
+        if (!state || state.deleted)
+          throw fail("not-found", "Object is missing");
         await effect("delete", signal, () => backend.deleteObject(id), id);
       });
     },
