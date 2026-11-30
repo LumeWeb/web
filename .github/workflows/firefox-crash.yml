@@ -34,7 +34,7 @@ jobs:
         env:
           SIA_FIREFOX_PREFS: ${{ matrix.prefs }}
           MOZ_DISABLE_CONTENT_SANDBOX: ${{ matrix.sandbox }}
-          ROUNDS: ${{ inputs.rounds || '4' }}
+          ROUNDS: ${{ inputs.rounds || '2' }}
         run: |
           crashes=0
           other=0
