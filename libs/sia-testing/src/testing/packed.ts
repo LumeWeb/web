@@ -4,18 +4,30 @@ import type { FinishedPayload, PayloadSpool } from "../sdk/payload-store.js";
 /** Bounded direct packed simulation; handles carry session authority, never native crypto state. */
 import { boundedByteView } from "./byte-view.js";
 import { snapshotApplicationMetadata } from "./application-metadata.js";
+import {
+  type MockAccount,
+  type MockObjectEventSummary,
+  type MockObjectsCursor,
+  type MockObjectState,
+  type MockObjectView,
+  objectView,
+  objectEventSummaries as pageObjectEvents,
+} from "./object-events.js";
 import type { RequestReceipt } from "./controls.js";
 import type { ActorRef, BrowserAccess } from "./types.js";
 
 declare const packedOwnership: unique symbol;
 export interface PackedAppKey {
   readonly [packedOwnership]: "packed-key";
+  /** The mock derives this from the run credential; it carries no real key material. */
+  publicKey(): string;
 }
 export interface PackedBackend {
+  account(): MockAccount;
   afterCommit(receipt: RequestReceipt): void;
   authorize(): void;
   before(
-    operation: "metadata" | "packed-add" | "packed-finalize" | "pin",
+    operation: "delete" | "metadata" | "packed-add" | "packed-finalize" | "pin",
     signal: AbortSignal,
     id?: string,
   ): Promise<RequestReceipt>;
@@ -24,8 +36,12 @@ export interface PackedBackend {
     signal: AbortSignal,
     work: (checkpoint: (bytes: number) => Promise<void> | void) => Promise<T>,
   ): Promise<T>;
+  deleteObject(id: string): Promise<void>;
   metadata(id: string, bytes: Uint8Array): void;
+  objectState(id: string): MockObjectState | undefined;
+  objectStates(): readonly MockObjectState[];
   pin(id: string, signal: AbortSignal): Promise<void>;
+  publicKey(): string;
   register(close: () => Promise<void>): () => void;
   reserve(): Reservation;
   signal: AbortSignal;
@@ -44,8 +60,15 @@ export interface PackedOptions {
   readonly parityShards?: number;
 }
 export interface PackedSdk<P extends "browser" | "node"> {
+  account(): Promise<MockAccount>;
   appKey(): PackedAppKey;
   close(): Promise<void>;
+  deleteObject(id: string): Promise<void>;
+  object(id: string): Promise<MockObjectView>;
+  objectEventSummaries(
+    cursor: MockObjectsCursor | null | undefined,
+    limit: number,
+  ): Promise<MockObjectEventSummary[]>;
   pinObject(object: PackedObject): Promise<void>;
   updateObjectMetadata(object: PackedObject): Promise<void>;
   uploadPacked(options?: PackedOptions): PackedUpload<P>;
@@ -93,7 +116,11 @@ export function createPackedSdk<P extends "browser" | "node">(
 ): PackedSdk<P> {
   const abort = new AbortController();
   const signal = AbortSignal.any([abort.signal, backend.signal]);
-  const key = Object.freeze(Object.create(null)) as PackedAppKey;
+  const key = Object.freeze(
+    Object.defineProperties(Object.create(null), {
+      publicKey: { value: () => backend.publicKey() },
+    }),
+  ) as PackedAppKey;
   const objects = new WeakMap<
     PackedObject,
     { id: string; metadata: Uint8Array }
@@ -122,7 +149,7 @@ export function createPackedSdk<P extends "browser" | "node">(
     return result;
   }
   async function effect<T>(
-    operation: "metadata" | "packed-add" | "packed-finalize" | "pin",
+    operation: "delete" | "metadata" | "packed-add" | "packed-finalize" | "pin",
     callSignal: AbortSignal,
     work: (receipt: RequestReceipt) => Promise<T> | T,
     id?: string,
@@ -134,7 +161,8 @@ export function createPackedSdk<P extends "browser" | "node">(
       authorize();
       const result = await work(receipt);
       receipt.committed = true;
-      if (operation === "pin") backend.afterCommit(receipt);
+      if (operation === "pin" || operation === "delete")
+        backend.afterCommit(receipt);
       receipt.status = "completed";
       return result;
     } catch (error) {
@@ -143,6 +171,12 @@ export function createPackedSdk<P extends "browser" | "node">(
     }
   }
   const sdk: PackedSdk<P> = {
+    account() {
+      return Promise.resolve().then(() => {
+        authorize();
+        return backend.account();
+      });
+    },
     appKey() {
       authorize();
       return key;
@@ -167,6 +201,31 @@ export function createPackedSdk<P extends "browser" | "node">(
         }
       })();
       return closing;
+    },
+    deleteObject(id: string) {
+      return track(async () => {
+        // A missing or deleted object must fail before a receipt exists, so a
+        // retry cannot consume a mutationFaults hold or failure selector.
+        const state = backend.objectState(id);
+        if (!state || state.deleted)
+          throw fail("not-found", "Object is missing");
+        await effect("delete", signal, () => backend.deleteObject(id), id);
+      });
+    },
+    object(id: string) {
+      return Promise.resolve().then(() => {
+        authorize();
+        const state = backend.objectState(id);
+        if (!state || state.deleted)
+          throw fail("not-found", "Object is missing");
+        return objectView(state);
+      });
+    },
+    objectEventSummaries(cursor, limit) {
+      return Promise.resolve().then(() => {
+        authorize();
+        return pageObjectEvents(backend.objectStates(), cursor, limit);
+      });
     },
     pinObject(object) {
       return track(async () => {

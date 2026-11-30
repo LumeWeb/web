@@ -67,8 +67,14 @@ function sdk(
   overrides: Partial<PackedSdk<"node">> = {},
 ): PackedSdk<"node"> {
   return {
+    account: () =>
+      Promise.resolve({} as Awaited<ReturnType<PackedSdk<"node">["account"]>>),
     appKey: () => ({}) as ReturnType<PackedSdk<"node">["appKey"]>,
     close: () => Promise.resolve(),
+    deleteObject: () => Promise.resolve(),
+    object: () =>
+      Promise.resolve({} as Awaited<ReturnType<PackedSdk<"node">["object"]>>),
+    objectEventSummaries: () => Promise.resolve([]),
     pinObject: () => Promise.resolve(),
     updateObjectMetadata: () => Promise.resolve(),
     uploadPacked: () => ({
