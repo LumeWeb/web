@@ -135,14 +135,14 @@ export function createMockPackedSdk<P extends "browser" | "node">(
         const session = await admission?.catch(() => undefined);
         // The aborted lifetime would cancel this request before it reached the
         // endpoint, and the session reservation then survives until run cleanup.
+        // An endpoint that is already gone holds no session either, so only
+        // source cleanup failures reach the caller.
         if (session)
           await send(
             "packed-cancel",
             { session },
             { body: JSON.stringify({}), standalone: true },
-          ).catch((error: unknown) => {
-            errors.push(error);
-          });
+          ).catch(() => undefined);
         if (errors.length)
           throw new AggregateError(errors, "Packed source cleanup failed");
       })();

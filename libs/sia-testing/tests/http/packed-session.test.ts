@@ -350,3 +350,26 @@ it("closing a session releases the allowance it reserved", async () => {
     await mock.close();
   }
 });
+
+it("closing a client whose endpoint is already gone resolves", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: mock.actor("late close"),
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      const upload = sdk.uploadPacked();
+      await upload.add(source([7]));
+      await upload.finalize();
+      await server.close();
+      await expect(sdk.close()).resolves.toBeUndefined();
+    });
+  } finally {
+    await mock.close();
+  }
+});
