@@ -1,7 +1,8 @@
-/** A project without msw gets the peer name, not a module-resolution stack. */
+/** A peer that fails to load keeps its own error instead of an install instruction. */
 import { expect, it, vi } from "vitest";
 import { importPeer } from "../../src/testing/peer.js";
 import { createSiaBrowserTest } from "../../src/vitest-browser.js";
+
 const app = {
   description: "Browser fixture",
   id: "a".repeat(64),
@@ -15,15 +16,14 @@ vi.mock("msw/browser", () => {
 
 const siaTest = createSiaBrowserTest({ app });
 
-siaTest.fails(
-  "forces the missing peer error through the factory",
-  ({ sia }) => {
-    void sia;
-  },
-);
+siaTest.fails("surfaces a peer that fails to load", ({ sia }) => {
+  void sia;
+});
 
-it("names the missing msw peer", async () => {
-  await expect(importPeer("msw", () => import("msw/browser"))).rejects.toThrow(
-    /optional peer "msw"/,
+it("does not report a load failure as a missing install", async () => {
+  const thrown = await importPeer("msw", () => import("msw/browser")).catch(
+    (error: unknown) => error,
   );
+  expect(thrown).toBeInstanceOf(Error);
+  expect((thrown as Error).message).not.toContain("optional peer");
 });

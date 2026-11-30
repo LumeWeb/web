@@ -2,6 +2,7 @@
 import { expect, it } from "vitest";
 import { importPeer } from "../../src/testing/peer.js";
 import {
+  assertSerialTest,
   closeEndpointAndMock,
   createSiaBrowserTest,
 } from "../../src/vitest-browser.js";
@@ -50,6 +51,11 @@ it("keeps both teardown failures", async () => {
   expect((thrown as AggregateError).errors).toEqual([first, second]);
 });
 
+it("refuses a concurrent test in one file", () => {
+  expect(() => assertSerialTest(0)).not.toThrow();
+  expect(() => assertSerialTest(1)).toThrow(/one test at a time/);
+});
+
 it("refuses to construct outside a browser environment", () => {
   expect(() =>
     createSiaBrowserTest({
@@ -63,9 +69,23 @@ it("refuses to construct outside a browser environment", () => {
   ).toThrow(/needs a browser environment/);
 });
 
+it("keeps an installed peer's own failure", async () => {
+  const failure = Object.assign(new Error("msw failed to start"), {
+    code: "ERR_INVALID_ARG_TYPE",
+  });
+  const thrown = await importPeer("msw", () => Promise.reject(failure)).catch(
+    (error: unknown) => error,
+  );
+  expect(thrown).toBe(failure);
+});
+
 it("names the missing optional peer", async () => {
   const missing = await importPeer("msw", () =>
-    Promise.reject(new Error("Cannot find package 'msw'")),
+    Promise.reject(
+      Object.assign(new Error("Cannot find package 'msw'"), {
+        code: "ERR_MODULE_NOT_FOUND",
+      }),
+    ),
   ).catch((error: unknown) => error);
   expect(missing).toBeInstanceOf(Error);
   expect((missing as Error).message).toContain('optional peer "msw"');

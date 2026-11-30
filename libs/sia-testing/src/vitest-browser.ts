@@ -70,6 +70,14 @@ export type { MockCredential };
 
 let interceptor: Promise<SiaBrowserWorker> | undefined;
 
+/** One worker serves the file, so a concurrent test would reset a sibling's handlers. */
+export function assertSerialTest(running: number): void {
+  if (running > 0)
+    throw new Error(
+      "createSiaBrowserTest runs one test at a time in a file. The file's MSW worker is shared, so remove .concurrent from this file.",
+    );
+}
+
 /** Endpoint first, mock second, and both attempted when either one rejects. */
 export function closeEndpointAndMock(
   closeEndpoint: () => Promise<void>,
@@ -97,66 +105,78 @@ export function createSiaBrowserTest(
     throw new Error(
       "createSiaBrowserTest needs a browser environment. Use createSiaTest from @lumeweb/sia-testing/vitest in Node.",
     );
+  let running = 0;
   return test.extend<SiaBrowserFixtures>({
     sia: async ({ onTestFinished, signal }, use) => {
-      // The handler adapter imports msw, so it loads with the same named-peer error.
-      const { createMockHandlers } = await importPeer(
-        "msw",
-        () => import("./msw.js"),
-      );
-      const mock = createMockSia(options.options);
-      const endpoint = createMockHandlers(mock, {
-        baseUrl: options.baseUrl ?? "https://sia.mock/",
-      });
-      let closing: Promise<void> | undefined;
-      const close = () =>
-        (closing ??= closeEndpointAndMock(
-          () => endpoint.close(),
-          () => mock.close(),
-        ));
-      let runFailed = false;
-      onTestFinished(async () => {
-        if (!runFailed) await close();
-      });
+      // One worker serves the file, so a finishing test resets handlers a concurrent test still needs.
+      assertSerialTest(running);
+      running += 1;
       try {
-        await mock.run(
-          {
-            app: options.app,
-            ...(options.limits === undefined ? {} : { limits: options.limits }),
-            signal,
-          },
-          async (run) => {
-            const worker = await startWorker(options);
-            worker.use(...endpoint.handlers);
-            try {
-              const connection = endpoint.connection({
-                access: binding(
-                  options.access,
+        // The handler adapter imports msw, so it loads with the same named-peer error.
+        const { createMockHandlers } = await importPeer(
+          "msw",
+          () => import("./msw.js"),
+        );
+        const mock = createMockSia(options.options);
+        const endpoint = createMockHandlers(mock, {
+          baseUrl: options.baseUrl ?? "https://sia.mock/",
+        });
+        let closing: Promise<void> | undefined;
+        const close = () =>
+          (closing ??= closeEndpointAndMock(
+            () => endpoint.close(),
+            () => mock.close(),
+          ));
+        let runFailed = false;
+        onTestFinished(async () => {
+          if (!runFailed) await close();
+        });
+        try {
+          await mock.run(
+            {
+              app: options.app,
+              ...(options.limits === undefined
+                ? {}
+                : { limits: options.limits }),
+              signal,
+            },
+            async (run) => {
+              const worker = await startWorker(options);
+              worker.use(...endpoint.handlers);
+              try {
+                const connection = endpoint.connection({
+                  access: binding(
+                    options.access,
+                    mock,
+                    run,
+                    () => run.ownerAccess,
+                  ),
+                  as: binding(options.as, mock, run, () =>
+                    mock.actor("browser"),
+                  ),
+                });
+                await use({
+                  client: connection.client,
+                  credential: connection.credential,
                   mock,
                   run,
-                  () => run.ownerAccess,
-                ),
-                as: binding(options.as, mock, run, () => mock.actor("browser")),
-              });
-              await use({
-                client: connection.client,
-                credential: connection.credential,
-                mock,
-                run,
-                url: connection.url,
-              });
-            } finally {
-              worker.resetHandlers();
-            }
-          },
-        );
-      } catch (error) {
-        runFailed = true;
-        throw error;
+                  url: connection.url,
+                });
+              } finally {
+                worker.resetHandlers();
+              }
+            },
+          );
+        } catch (error) {
+          runFailed = true;
+          throw error;
+        } finally {
+          // Dynamic skip bypasses onTestFinished; finally still releases owned state.
+          if (runFailed) await close().catch(() => undefined);
+          else await close();
+        }
       } finally {
-        // Dynamic skip bypasses onTestFinished; finally still releases owned state.
-        if (runFailed) await close().catch(() => undefined);
-        else await close();
+        running -= 1;
       }
     },
   });

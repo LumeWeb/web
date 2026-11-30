@@ -124,15 +124,29 @@ Cancellation cannot force an unrelated user promise to settle, so await your wor
 
 `createSiaBrowserTest` from `/vitest-browser` puts the mock behind the page's own `fetch`. It builds the mock with `createMockSia`, the endpoint with `createMockHandlers`, and hands your app the endpoint URL, the client path segment it answers on, and the credential that `endpoint.connection({ access, as })` mints. One `setupWorker` serves the whole test file, because a browser keeps one service-worker registration per origin; each test still gets a fresh mock and a fresh endpoint. Teardown closes the endpoint, then the mock, and runs when the test body, an assertion, or a dependent fixture throws.
 
-Serve MSW's worker script from your browser config. MSW 3 serves it out of the installed package and writes nothing into the project:
+Serve MSW's worker script from your browser config. MSW 2, the peer this package declares, keeps it inside the package: resolve `msw/mockServiceWorker.js` and answer `/mockServiceWorker.js` with it.
 
 ```ts
 import { defineConfig } from "vitest/config";
 import { playwright } from "@vitest/browser-playwright";
-import { msw } from "msw/vite";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const worker = readFileSync(createRequire(import.meta.url).resolve("msw/mockServiceWorker.js"), "utf8");
 
 export default defineConfig({
-  plugins: [msw({ mode: "worker-only" })],
+  plugins: [
+    {
+      name: "msw-worker",
+      configureServer(server) {
+        server.middlewares.use((request, response, next) => {
+          if (request.url?.split("?")[0] !== "/mockServiceWorker.js") return next();
+          response.setHeader("content-type", "text/javascript");
+          response.end(worker);
+        });
+      },
+    },
+  ],
   test: {
     browser: {
       enabled: true,
@@ -144,7 +158,15 @@ export default defineConfig({
 });
 ```
 
-MSW 2 ships the script inside the package. Resolve `msw/mockServiceWorker.js` and serve it at `/mockServiceWorker.js` from the same config.
+On MSW 3 the `msw/vite` plugin serves that file itself, so the middleware goes away:
+
+```ts
+import { msw } from "msw/vite";
+
+export default defineConfig({
+  plugins: [msw({ mode: "worker-only" })],
+});
+```
 
 `sia.url` is `${baseUrl}sia-test/`, `sia.client` is the path segment the endpoint answers on, and `sia.credential` is the bearer it accepts:
 
