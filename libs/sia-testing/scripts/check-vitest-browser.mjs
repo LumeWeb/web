@@ -92,11 +92,26 @@ try {
       assert.equal(retained.length, 2);
       assert.ok(retained.every((test) => test.status === "passed"));
     } else {
-      const fixture = assertions.filter((test) =>
-        ["isolates left", "isolates right"].includes(test.title),
-      );
-      assert.equal(fixture.length, 4);
-      assert.ok(fixture.every((test) => test.status === "passed"));
+      // Both browser instances run each public check, so every title appears twice.
+      const expected = {
+        "closed the mock after the failed assertion": 2,
+        "closes the run after a failed assertion": 2,
+        "does not report a load failure as a missing install": 2,
+        "gives each test its own mock and credential": 2,
+        "intercepts a fetch from a dedicated module worker": 2,
+        "intercepts a fetch from the page": 2,
+        "isolates left": 2,
+        "isolates right": 2,
+        "surfaces a peer that fails to load": 2,
+      };
+      for (const [title, count] of Object.entries(expected)) {
+        const matches = assertions.filter((test) => test.title === title);
+        assert.equal(matches.length, count, title);
+        assert.ok(
+          matches.every((test) => test.status === "passed"),
+          title,
+        );
+      }
     }
     if (mode) {
       const failures =
