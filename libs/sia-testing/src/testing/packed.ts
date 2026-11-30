@@ -1,8 +1,7 @@
-import { ownReaderLifetime } from "./reader-lifetime.js";
 import { collectPayload } from "./streaming-source.js";
 import type { FinishedPayload, PayloadSpool } from "../sdk/payload-store.js";
 /** Bounded direct packed simulation; handles carry session authority, never native crypto state. */
-import { boundedByteView } from "./byte-view.js";
+import { collectPackedSource } from "./packed-collect.js";
 import { snapshotApplicationMetadata } from "./application-metadata.js";
 import {
   type MockAccount,
@@ -139,6 +138,9 @@ export function createPackedSdk<P extends "browser" | "node">(
     if (!record) throw fail("foreign-handle", "Unknown packed object");
     return record;
   }
+  const handle = packedObjectHandles(key, owned, (object, record) =>
+    objects.set(object, record),
+  );
   function track<T>(work: () => Promise<T>): Promise<T> {
     const result = Promise.resolve().then(() => backend.track(work));
     pending.add(result);
@@ -347,7 +349,7 @@ export function createPackedSdk<P extends "browser" | "node">(
                     cleanup,
                   );
                 }
-                return collect(
+                return collectPackedSource(
                   stream,
                   options.maxBytes - bytes,
                   uploadSignal,
@@ -429,43 +431,7 @@ export function createPackedSdk<P extends "browser" | "node">(
                         receipt.objectId = id;
                       },
                     );
-                    const record: { id: string; metadata: Uint8Array } = {
-                      id,
-                      metadata: new Uint8Array(),
-                    };
-                    const object = Object.freeze(
-                      Object.assign(Object.create(null), {
-                        id: () => id,
-                        seal(this: PackedObject, selected: PackedAppKey) {
-                          if (this !== object)
-                            throw fail(
-                              "foreign-handle",
-                              "Unknown packed object",
-                            );
-                          owned(object);
-                          if (selected !== key)
-                            throw fail(
-                              "foreign-handle",
-                              "Unknown packed app key",
-                            );
-                        },
-                        updateMetadata(
-                          this: PackedObject,
-                          metadata: Uint8Array,
-                        ) {
-                          if (this !== object)
-                            throw fail(
-                              "foreign-handle",
-                              "Unknown packed object",
-                            );
-                          owned(object);
-                          record.metadata =
-                            snapshotApplicationMetadata(metadata);
-                        },
-                      }),
-                    ) as PackedObject;
-                    objects.set(object, record);
-                    result.push(object);
+                    result.push(handle(id));
                   },
                 );
               }
@@ -506,76 +472,43 @@ export function createPackedSdk<P extends "browser" | "node">(
   return sdk;
 }
 
-/** Abort must join reader cancellation so a source cleanup failure is not lost. */
-async function collect(
-  stream: ReadableStream<Uint8Array>,
-  limit: number,
-  signal: AbortSignal,
-  cleanupError: (error: unknown) => void,
-  checkpoint: (bytes: number) => Promise<void> | void,
-): Promise<Uint8Array> {
-  signal.throwIfAborted();
-  const reader = stream.getReader();
-  const lifetime = ownReaderLifetime(reader, signal);
-  const errors: unknown[] = [];
-  let bytes!: Uint8Array;
-  let length = 0;
-  let complete = false;
-  try {
-    bytes = new Uint8Array();
-    const initial = checkpoint(0);
-    if (initial) await initial;
-    for (;;) {
-      signal.throwIfAborted();
-      let next: ReadableStreamReadResult<Uint8Array>;
-      try {
-        next = await reader.read();
-      } catch (error) {
-        lifetime.readFailed(error);
-        throw error;
-      }
-      signal.throwIfAborted();
-      if (next.done) break;
-      let chunk: Uint8Array;
-      try {
-        chunk = boundedByteView(next.value, limit - length);
-      } catch {
-        throw fail("limit", "Packed byte allowance exceeded or invalid chunk");
-      }
-      const needed = length + chunk.length;
-      if (needed > bytes.length) {
-        // Geometric growth avoids allocating storage for every producer chunk.
-        const capacity = Math.min(
-          limit,
-          Math.max(needed, 1024, bytes.length * 2),
-        );
-        const grown = new Uint8Array(capacity);
-        grown.set(bytes.subarray(0, length));
-        bytes = grown;
-      }
-      bytes.set(chunk, length);
-      length = needed;
-      const pending = checkpoint(length);
-      if (pending) await pending;
-    }
-    complete = true;
-  } catch (error) {
-    errors.push(error);
-  }
-  const cancellation = await lifetime.finish(complete, errors[0]);
-  if (cancellation.failed) {
-    if (!errors.includes(cancellation.error)) errors.push(cancellation.error);
-  }
-  if (errors.length) {
-    const failure =
-      errors.length === 1
-        ? errors[0]
-        : new AggregateError(
-            errors,
-            "Packed read and source cancellation failed",
-          );
-    if (cancellation.failed) cleanupError(failure);
-    throw failure;
-  }
-  return length === bytes.length ? bytes : bytes.slice(0, length);
+/**
+ * Builds the object handle callers hold between finalization and a later pin or
+ * metadata write. Direct and connection sessions share it so handle ownership,
+ * sealing and the metadata snapshot behave the same on both.
+ */
+export function packedObjectHandles(
+  appKey: PackedAppKey,
+  own: (object: PackedObject) => { id: string; metadata: Uint8Array },
+  register: (
+    object: PackedObject,
+    record: { id: string; metadata: Uint8Array },
+  ) => void,
+): (id: string) => PackedObject {
+  return (id) => {
+    const record: { id: string; metadata: Uint8Array } = {
+      id,
+      metadata: new Uint8Array(),
+    };
+    const object = Object.freeze(
+      Object.assign(Object.create(null), {
+        id: () => id,
+        seal(this: PackedObject, selected: PackedAppKey) {
+          if (this !== object)
+            throw fail("foreign-handle", "Unknown packed object");
+          own(object);
+          if (selected !== appKey)
+            throw fail("foreign-handle", "Unknown packed app key");
+        },
+        updateMetadata(this: PackedObject, metadata: Uint8Array) {
+          if (this !== object)
+            throw fail("foreign-handle", "Unknown packed object");
+          own(object);
+          record.metadata = snapshotApplicationMetadata(metadata);
+        },
+      }),
+    ) as PackedObject;
+    register(object, record);
+    return object;
+  };
 }

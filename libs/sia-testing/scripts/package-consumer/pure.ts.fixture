@@ -1,6 +1,6 @@
 /** Checks scoped run and reader declarations without MSW or Playwright installed. */
 import { createMockSia, bytesFixture } from "@lumeweb/sia-testing/mock";
-import { createMockApplication, createMockOwnerShares, createMockReader } from "@lumeweb/sia-testing/client";
+import { createMockApplication, createMockOwnerShares, createMockPackedSdk, createMockReader } from "@lumeweb/sia-testing/client";
 import type { ApplicationShares, ApplicationShareRef, ApplicationShareTarget, ShareInspection, ShareOperation } from "@lumeweb/sia-testing/client";
 import type { MockShareGrant } from "@lumeweb/sia-testing/mock";
 import { startMockServer } from "@lumeweb/sia-testing/http";
@@ -68,6 +68,33 @@ export async function typedShareConsumer(run: import("@lumeweb/sia-testing/mock"
     await writer.close();
     await run.shares.revokeGrant(grant);
     return inspection;
+  } finally { await server.close(); }
+}
+
+export async function typedPackedConnectionConsumer(run: import("@lumeweb/sia-testing/mock").MockRun) {
+  const actor = run.mock.actor("packed connection");
+  const server = await startMockServer(run.mock);
+  try {
+    const connection = server.connection({ access: run.ownerAccess, as: actor });
+    const sdk = createMockPackedSdk(connection, connection.credential, { maxBytes: 8, maxObjects: 1, platform: "node" });
+    const packed = sdk.uploadPacked({ dataShards: 1 });
+    const bytes: bigint = await packed.add(new ReadableStream<Uint8Array>());
+    // @ts-expect-error Node counts stay bigint over a connection.
+    const wrongCount: number = bytes;
+    const [object] = await packed.finalize();
+    await sdk.pinObject(object!);
+    object!.updateMetadata(Uint8Array.of(1));
+    await sdk.updateObjectMetadata(object!);
+    const account = await sdk.account();
+    const events = await sdk.objectEventSummaries(null, 1);
+    const deleted: boolean = events[0]!.deleted;
+    const view = await sdk.object(events[0]!.id);
+    await sdk.deleteObject(view.id());
+    const key: string = sdk.appKey().publicKey();
+    // @ts-expect-error Connection options fix the platform at construction.
+    void createMockPackedSdk(connection, connection.credential, { maxBytes: 8, maxObjects: 1, platform: "worker" });
+    await sdk.close();
+    return wrongCount + account.app.id.length + key.length + (deleted ? 1 : 0);
   } finally { await server.close(); }
 }
 

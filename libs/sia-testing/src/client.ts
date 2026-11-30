@@ -4,6 +4,8 @@ export { createMockAuth } from "./testing/auth-client.js";
 export type { MockAuthRequest } from "./testing/auth-client.js";
 export { createMockReader } from "./testing/client.js";
 export { createMockOwnerShares } from "./testing/owner-client.js";
+export { createMockPackedSdk } from "./testing/packed-client.js";
+export type { MockPackedSdkOptions } from "./testing/packed-client.js";
 export type { MockCredential } from "./testing/runtime.js";
 export type { MockConnection } from "./testing/transport.js";
 export type {

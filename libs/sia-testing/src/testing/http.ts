@@ -138,7 +138,7 @@ export async function startMockServer(
       const rawUpload =
         parts.length === 2 &&
         /^[a-f0-9-]{36}$/.test(parts[0]!) &&
-        parts[1] === "app-upload-body";
+        ["app-upload-body", "packed-add"].includes(parts[1]!);
       const chunks: Buffer[] = [];
       let size = 0;
       if (!rawUpload)

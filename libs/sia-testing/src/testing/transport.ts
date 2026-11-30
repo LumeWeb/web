@@ -6,6 +6,7 @@ import {
 } from "./diagnostics.js";
 import { isLostReply } from "./reply-loss.js";
 import { createApplicationTransport } from "./application-transport.js";
+import { createPackedTransport } from "./packed-transport.js";
 import { type MockCredential, mockRuntime } from "./runtime.js";
 import type {
   ActorRef,
@@ -58,7 +59,13 @@ export function createMockEndpoint(
   const runtime = mockRuntime(mock);
   runtime.assertTransport();
   const application = createApplicationTransport(mock, requestBody);
+  const packed = createPackedTransport(
+    mock,
+    requestBody ?? ((request: Request) => request.body),
+  );
+  const isPackedOperation = (name: string) => name.startsWith("packed-");
   let closed = false;
+  let closing: Promise<void> | undefined;
   const endpoint: MockEndpoint = {
     connection({ access, as, shareGrants = [] }) {
       if (closed)
@@ -125,7 +132,10 @@ export function createMockEndpoint(
     if (!client) return Response.json({ code: "denied" }, { status: 403 });
     const isApplication = parts[1]?.startsWith("app-");
     const isAuth = parts[1]?.startsWith("auth-");
-    if (request.method !== (isAuth || isApplication ? "POST" : "GET"))
+    const isPacked = isPackedOperation(parts[1]!);
+    if (
+      request.method !== (isAuth || isApplication || isPacked ? "POST" : "GET")
+    )
       return Response.json({ code: "invalid-input" }, { status: 405 });
     try {
       const header = request.headers.get("authorization") ?? "";
@@ -176,6 +186,43 @@ export function createMockEndpoint(
           actor: client.actor,
           client,
           createApplication: client.createApplication,
+          credential: credential.keyHex,
+          signal: client.abort.signal,
+        });
+        client.pending.add(work);
+        try {
+          return await work;
+        } catch (error) {
+          if (error instanceof AggregateError) client.cleanupErrors.add(error);
+          throw error;
+        } finally {
+          client.pending.delete(work);
+        }
+      }
+      if (isPacked) {
+        // Packed sessions need owner access so one credential cannot read or
+        // write another connection's session.
+        if (
+          client.kind !== "app-key" ||
+          client.credential !== credential.keyHex
+        )
+          throw Object.assign(new Error("Owner connection required"), {
+            code: "denied",
+          });
+        const permitted =
+          parts[1] === "packed-add" ? ["session", "upload"] : ["session"];
+        for (const key of url.searchParams.keys())
+          if (
+            !permitted.includes(key) ||
+            url.searchParams.getAll(key).length !== 1
+          )
+            throw Object.assign(new Error("Invalid parameter"), {
+              code: "invalid-input",
+            });
+        const work = packed.dispatch(request, parts[1]!, {
+          access,
+          actor: client.actor,
+          client,
           credential: credential.keyHex,
           signal: client.abort.signal,
         });
@@ -337,10 +384,21 @@ export function createMockEndpoint(
   }
   return {
     close: () => {
+      if (closing) return closing;
       closed = true;
       for (const client of clients.values()) client.release();
       clients.clear();
-      return application.close();
+      closing = Promise.allSettled([application.close(), packed.close()]).then(
+        (results) => {
+          const errors = results.flatMap((result) =>
+            result.status === "rejected" ? [result.reason as unknown] : [],
+          );
+          if (errors.length === 1) throw errors[0];
+          if (errors.length > 1)
+            throw new AggregateError(errors, "Mock endpoint cleanup failed");
+        },
+      );
+      return closing;
     },
     dispatch,
     endpoint,

@@ -58,7 +58,12 @@ beforeEach(async () => {
       export declare function createMockReader(connection: MockConnection, credential: MockCredential): {
         object(id: string): Promise<{id: string; sizeBytes: number}>;
         close(): Promise<void>;
-      };`,
+      };
+      export declare function createMockPackedSdk<P extends "browser" | "node">(
+        connection: MockConnection,
+        credential: MockCredential,
+        options: {maxBytes: number; maxObjects: number; platform: P},
+      ): import("./mock.js").PackedSdk<P>;`,
     "client.js": `export const createMockApplication = (connection) => {
       const mock = connection.mock;
       const grant = connection.shareGrants?.[0];
@@ -87,6 +92,7 @@ beforeEach(async () => {
       };
     };
     export const createMockOwnerShares = (connection) => connection.mock.ownerShares();
+    export const createMockPackedSdk = (connection) => connection.mock.packedSdk({platform: "node"});
     export const createMockReader = (connection) => ({
       object: async (id) => connection.mock.data.get(id),
       download: async (object) => new Blob([object.bytes]).stream(), close: async () => {}

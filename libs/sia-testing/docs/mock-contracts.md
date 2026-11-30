@@ -569,6 +569,60 @@ definition, and the pinned statistics are simulated from run limits and
 committed bytes. `appKey().publicKey()` returns `ed25519:` plus the access
 credential's hex id; it is a stable identifier, never real key material.
 
+### A packed session over a connection
+
+`createMockPackedSdk(connection, credential, options)` from `/client` returns
+the same `PackedSdk` shape as `mock.packedSdk`, over an owner connection:
+
+```ts
+import { createMockPackedSdk } from "@lumeweb/sia-testing/client";
+
+const connection = endpoint.connection({ access: run.ownerAccess, as: actor });
+const sdk = createMockPackedSdk(connection, connection.credential, {
+  maxBytes: 1024,
+  maxObjects: 4,
+  platform: "browser",
+});
+try {
+  const upload = sdk.uploadPacked();
+  await upload.add(source);
+  const [object] = await upload.finalize();
+  await sdk.pinObject(object!);
+} finally {
+  await sdk.close();
+}
+```
+
+The connection carries this session, and the endpoint's own direct simulator
+answers every call, so limits, mutation receipts, `objectEventSummaries` paging
+and the partial-finalize rule are the same code the direct surface runs.
+`uploadPacked` returns the same handle lifecycle, `finalize` raises the same
+`PackedFinalizeError` with only the objects acknowledged before the failure and
+a cause carrying that failure's `code`, and
+`account()`, `object()`, `deleteObject()`, `pinObject()` and
+`updateObjectMetadata()` behave as they do directly. Metadata and byte views
+cross as detached `Uint8Array` copies: the mock never decodes application
+metadata, and `object()` returns the view as of that request rather than a live
+handle.
+
+Admission is lazy. The client opens one session per packed SDK on the first
+call that needs it, so an allowance refusal surfaces as a rejected
+`add`/`finalize` rather than a synchronous `uploadPacked()` throw. `maxBytes`
+counts the bytes this upload has sent, and the endpoint still enforces the run's
+own limits. A missing or already-deleted id fails `deleteObject` with
+`code: "not-found"` before any receipt exists, so a retry cannot consume a
+pending `mutationFaults` hold or failure.
+
+`appKey().publicKey()` returns `ed25519:` plus the connection credential's hex
+id without a request. Only an `app-key` connection whose credential belongs to
+it can use these operations; registration and recipient connections get
+`code: "denied"`, and an unknown, foreign or already-closed session id gets
+`code: "not-found"`, so a connection cannot probe another connection's ids.
+Closing the client cancels held requests, joins pending calls and cancels the
+endpoint session, which releases its reservation before the run ends;
+repeated `close()` is safe. Objects the session wrote stay in the run, so a
+read after `close()` still finds them.
+
 ### Chunked fixtures and collection controls
 
 `chunkedFixture({ name, sizeBytes, chunkSizeBytes, pattern })`, exported by

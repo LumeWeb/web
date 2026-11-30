@@ -24,6 +24,17 @@ const operations = new Set([
   "owner-share",
   "owner-share-objects",
   "owner-shares",
+  "packed-account",
+  "packed-add",
+  "packed-admit",
+  "packed-cancel",
+  "packed-delete",
+  "packed-events",
+  "packed-finalize",
+  "packed-metadata",
+  "packed-object",
+  "packed-pin",
+  "packed-upload",
 ]);
 
 export function diagnosticField(error: unknown): string | undefined {
