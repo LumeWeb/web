@@ -13,6 +13,7 @@ import type {
   AccessFailed,
   AccessFailureInfo,
   AccessRecovery,
+  AccessRefusal,
   AccessUnavailable,
   CommandFailure,
   GeneratedRecoveryPhrase,
@@ -44,6 +45,7 @@ export interface CommandScope<Value> {
     recovery: AccessRecovery,
     keepSession?: boolean,
     cause?: unknown,
+    refusal?: AccessRefusal,
   ): void;
   finish(result: AccessCancelled | Value, next?: LifecycleEvent): void;
   publish(): void;
@@ -107,7 +109,13 @@ export class CommandCoordinator {
       get effects() {
         return effects;
       },
-      fail: (failure, recovery, keepSession = false, cause?: unknown) => {
+      fail: (
+        failure,
+        recovery,
+        keepSession = false,
+        cause?: unknown,
+        refusal?: AccessRefusal,
+      ) => {
         if (!current()) return;
         this.resources.retireConnection();
         if (!keepSession) this.resources.retireSession();
@@ -121,6 +129,7 @@ export class CommandCoordinator {
             kind: AccessOutcome.Failed,
             ...info,
             ...(failure === AccessFailure.CredentialsRead ? { cause } : {}),
+            ...(refusal === undefined ? {} : { refusal }),
           },
           { type: AccessEvent.Failed, ...info },
         );
