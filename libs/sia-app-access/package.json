@@ -1,6 +1,6 @@
 {
   "name": "@lumeweb/sia-app-access",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "A framework-free controller that connects a web app to a Sia account and owns that account's session",
   "license": "MIT",
   "repository": {
