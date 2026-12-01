@@ -3,9 +3,24 @@ import type { AccessRefusal } from "./access-types.ts";
 
 /** Approval links carry signed values; a message is short and never a query dump. */
 const messageLimit = 300;
-const signedValue = /[?&](?:sc|ss|sv)=[^&\s]*/g;
+/** A separator as it arrives in a URL, an HTML attribute or an escaped JSON body. */
+const separator = String.raw`[?&]|&amp;|%3F|%26|\\u0026`;
+const signedField = /"(?:sc|ss|sv)"\s*:\s*"[^"]*"/gi;
+/** A signed value runs to the next separator, whitespace or quote. */
+const signedQuery = new RegExp(
+  String.raw`(?:${separator})(?:sc|ss|sv)=[^&\s"'<>]*`,
+  "gi",
+);
+/** An adapter answering outside its contract uses our words, not a provider's. */
+export class InvalidValidationResponse extends Error {
+  constructor() {
+    super("Invalid validation response");
+    this.name = "InvalidValidationResponse";
+  }
+}
 
 export function refusalFrom(error: unknown): AccessRefusal | undefined {
+  if (error instanceof InvalidValidationResponse) return undefined;
   const text =
     error instanceof Error
       ? error.message
@@ -18,9 +33,12 @@ export function refusalFrom(error: unknown): AccessRefusal | undefined {
     .replace(/\s+/g, " ")
     // A stripped leading parameter leaves the query marker for the parameters
     // after it; without this, "?sc=abc&page=2" reads back as "&page=2".
-    .replace(signedValue, (match) => (match.startsWith("?") ? "?" : ""))
-    .replace(/\?&/g, "?")
+    .replace(signedQuery, (match) => (match.startsWith("?") ? "?" : ""))
+    .replace(signedField, "")
+    .replace(/\?&(?:amp;)?/g, "?")
     .replace(/[?&](?=\s|$)/g, "")
+    .replace(/,\s*(?=[,}\]])/g, "")
+    .replace(/([{[])\s*,/g, "$1")
     .trim();
   if (!line) return undefined;
   return {

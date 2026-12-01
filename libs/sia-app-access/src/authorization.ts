@@ -3,7 +3,7 @@ import { AccessEvent } from "./access-machine.ts";
 import type { AccessMachine } from "./access-machine.ts";
 import type { AccessEnvironment } from "./access-environment.ts";
 import { waitForApproval } from "./approval-wait.ts";
-import { refusalFrom } from "./refusal.ts";
+import { InvalidValidationResponse, refusalFrom } from "./refusal.ts";
 import { unavailable } from "./command-scope.ts";
 import type {
   AccessCommand,
@@ -87,7 +87,7 @@ export class Authorization<Session> {
         valid !== PhraseValidation.Valid &&
         valid !== PhraseValidation.Invalid
       )
-        throw new Error("Invalid validation response");
+        throw new InvalidValidationResponse();
       this.machine.send({ type: AccessEvent.Validated, validation: valid });
       if (this.machine.allows(AccessEvent.Submit)) {
         op.finish({ kind: AccessOutcome.InvalidPhrase });
@@ -201,14 +201,8 @@ export class Authorization<Session> {
     }
     try {
       validateApprovalUrl(owned.approvalUrl);
-    } catch (error) {
-      op.fail(
-        AccessFailure.Approval,
-        AccessRecovery.Authorize,
-        false,
-        undefined,
-        refusalFrom(error),
-      );
+    } catch {
+      op.fail(AccessFailure.Approval, AccessRecovery.Authorize);
       return;
     }
     this.machine.send({
