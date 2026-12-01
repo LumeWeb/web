@@ -145,6 +145,7 @@ export interface AccessFailed extends AccessFailureInfo {
   /** A reconnect credential-read error is available only on that command's result. */
   readonly cause?: unknown;
   readonly kind: AccessOutcome.Failed;
+  readonly refusal?: AccessRefusal;
 }
 export interface AccessFailedState extends AccessFailureInfo {
   readonly phase: AccessPhase.Failed;
@@ -226,6 +227,10 @@ export interface AccessReadyState {
 export interface AccessRecoveryPhraseState extends AccessIntentState {
   readonly issue?: RecoveryPhraseIssue;
   readonly phase: AccessPhase.RecoveryPhrase;
+}
+/** The provider's words for a refused command, absent when nothing remote answered. */
+export interface AccessRefusal {
+  readonly message: string;
 }
 export interface AccessRemoved {
   readonly kind: AccessOutcome.Removed;

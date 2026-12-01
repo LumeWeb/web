@@ -142,6 +142,7 @@ void test("operational validation failure retires the connection and does not bl
     failure: "phrase-check",
     kind: "failed",
     recovery: "authorize",
+    refusal: { message: "secret" },
   });
   assert.equal(f.counts().retired, 1);
 });
@@ -580,6 +581,7 @@ void test("an exhausted connect key reports a dispatched rejection", async () =>
     failure: "registration-limit",
     kind: "failed",
     recovery: "authorize",
+    refusal: { message: "Connect key has no remaining app registrations" },
   });
   assert.equal(attempts, 1);
 });
@@ -594,6 +596,7 @@ void test("registration rejection is unknown and a save retry reports no earlier
     failure: "registration",
     kind: "failed",
     recovery: "authorize",
+    refusal: { message: "remote perhaps" },
   });
   const g = fixture(
     credentialStore({

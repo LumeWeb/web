@@ -3,6 +3,7 @@ import { AccessEvent } from "./access-machine.ts";
 import type { AccessMachine } from "./access-machine.ts";
 import type { AccessEnvironment } from "./access-environment.ts";
 import { waitForApproval } from "./approval-wait.ts";
+import { refusalFrom } from "./refusal.ts";
 import { unavailable } from "./command-scope.ts";
 import type {
   AccessCommand,
@@ -103,8 +104,14 @@ export class Authorization<Session> {
           return;
         }
       }
-    } catch {
-      op.fail(AccessFailure.PhraseCheck, AccessRecovery.Authorize);
+    } catch (error) {
+      op.fail(
+        AccessFailure.PhraseCheck,
+        AccessRecovery.Authorize,
+        false,
+        undefined,
+        refusalFrom(error),
+      );
       return;
     }
     this.publish();
@@ -125,8 +132,21 @@ export class Authorization<Session> {
       finishAcquisition();
       if (error instanceof RegistrationLimitError) {
         op.registrationEffect = RegistrationEffect.Rejected;
-        op.fail(AccessFailure.RegistrationLimit, AccessRecovery.Authorize);
-      } else op.fail(AccessFailure.Registration, AccessRecovery.Authorize);
+        op.fail(
+          AccessFailure.RegistrationLimit,
+          AccessRecovery.Authorize,
+          false,
+          undefined,
+          refusalFrom(error),
+        );
+      } else
+        op.fail(
+          AccessFailure.Registration,
+          AccessRecovery.Authorize,
+          false,
+          undefined,
+          refusalFrom(error),
+        );
       return;
     }
     try {
@@ -159,9 +179,15 @@ export class Authorization<Session> {
         this.environment.scope,
         this.environment.application,
       );
-    } catch {
+    } catch (error) {
       finishAcquisition();
-      op.fail(AccessFailure.Connection, AccessRecovery.Authorize);
+      op.fail(
+        AccessFailure.Connection,
+        AccessRecovery.Authorize,
+        false,
+        undefined,
+        refusalFrom(error),
+      );
       return;
     }
     if (!op.current) {
@@ -175,8 +201,14 @@ export class Authorization<Session> {
     }
     try {
       validateApprovalUrl(owned.approvalUrl);
-    } catch {
-      op.fail(AccessFailure.Approval, AccessRecovery.Authorize);
+    } catch (error) {
+      op.fail(
+        AccessFailure.Approval,
+        AccessRecovery.Authorize,
+        false,
+        undefined,
+        refusalFrom(error),
+      );
       return;
     }
     this.machine.send({
@@ -197,8 +229,14 @@ export class Authorization<Session> {
           { type: AccessEvent.Approved },
         );
       if (outcome !== "timed-out") return;
-    } catch {
-      op.fail(AccessFailure.Approval, AccessRecovery.Authorize);
+    } catch (error) {
+      op.fail(
+        AccessFailure.Approval,
+        AccessRecovery.Authorize,
+        false,
+        undefined,
+        refusalFrom(error),
+      );
       return;
     }
     op.fail(AccessFailure.ApprovalTimeout, AccessRecovery.Authorize);
