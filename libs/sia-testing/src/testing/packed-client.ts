@@ -222,16 +222,30 @@ export function createMockPackedSdk<P extends "browser" | "node">(
         ].some((n) => n !== undefined && (!Number.isSafeInteger(n) || n < 1))
       )
         throw fail("invalid-input", "Unsupported packed configuration");
+      const dataShards = configuration.dataShards ?? 10;
+      const parityShards = configuration.parityShards ?? 20;
+      // UploadOptions::validate caps the total at 256 shards, so the two
+      // surfaces refuse the same geometry at the same moment.
+      if (dataShards + parityShards > 256)
+        throw fail("invalid-input", "Unsupported packed configuration");
       const cancelled = new AbortController();
       const uploadSignal = () =>
         AbortSignal.any([lifetime.signal, cancelled.signal]);
       const failures: unknown[] = [];
+      const shardBytes = 4_194_304;
+      const slabCapacity = dataShards * shardBytes;
+      const packedNumber = (value: number) =>
+        (options.platform === "node" ? BigInt(value) : value) as P extends
+          "node"
+          ? bigint
+          : number;
       let admittedUpload: Promise<string> | undefined;
       let busy = false;
       let ended = false;
       let sent = 0;
       let current: Promise<unknown> | undefined;
       let disposal: Promise<void> | undefined;
+      let freed = false;
       function available() {
         authorize();
         uploadSignal().throwIfAborted();
@@ -332,7 +346,9 @@ export function createMockPackedSdk<P extends "browser" | "node">(
                   { session: await admitted() },
                   {
                     body: JSON.stringify({ upload: uploadId }),
-                    signal: uploadSignal(),
+                    // The upload's own signal is already aborted here, so the
+                    // cancel would reject with the abort it just caused.
+                    signal: lifetime.signal,
                   },
                 );
               } catch (error) {
@@ -375,6 +391,37 @@ export function createMockPackedSdk<P extends "browser" | "node">(
               return unresolvable();
             return value.objects.map(handle);
           });
+        },
+        free() {
+          if (freed) return;
+          freed = true;
+          ended = true;
+          // Dispose waits for the add in flight and records each cleanup
+          // failure, so a failing free cannot become an unobserved rejection.
+          // Only a failure dispose did not record (a bug in cleanup itself)
+          // needs adding here, and the wrapper is flattened so close() reports
+          // the causes once instead of nesting them.
+          void this.dispose().catch((error) => {
+            const causes =
+              error instanceof AggregateError ? error.errors : [error];
+            for (const cause of causes)
+              if (!errors.includes(cause)) errors.push(cause);
+          });
+        },
+        length() {
+          return packedNumber(sent);
+        },
+        optimalDataSize() {
+          return packedNumber(slabCapacity);
+        },
+        remaining() {
+          return packedNumber(slabCapacity - (sent % slabCapacity));
+        },
+        slabs() {
+          return packedNumber(Math.max(1, Math.ceil(sent / slabCapacity)));
+        },
+        [Symbol.dispose]() {
+          this.free();
         },
       };
       uploads.add(upload);

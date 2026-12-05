@@ -10,6 +10,19 @@ import {
 import { singleWriteCase } from "./application-write-contract.js";
 import { packedWriteFixture } from "./application-write-packed-fixture.js";
 
+const packedSurface = {
+  free() {
+    /* The fake keeps no native handle to release. */
+  },
+  length: () => 0n,
+  optimalDataSize: () => 0n,
+  remaining: () => 0n,
+  slabs: () => 1n,
+  [Symbol.dispose]() {
+    /* The fake keeps no native handle to release. */
+  },
+};
+
 async function consume(source: ReadableStream<Uint8Array>) {
   const reader = source.getReader();
   try {
@@ -78,6 +91,7 @@ function sdk(
     pinObject: () => Promise.resolve(),
     updateObjectMetadata: () => Promise.resolve(),
     uploadPacked: () => ({
+      ...packedSurface,
       add: consume,
       cancel() {
         return undefined;
@@ -129,6 +143,7 @@ it("only the known mock partial error supplies acknowledged original references"
   const fixture = packedWriteFixture(
     sdk([], {
       uploadPacked: () => ({
+        ...packedSurface,
         add: consume,
         cancel() {
           return undefined;
@@ -154,6 +169,7 @@ it("unknown rejection objects do not become acknowledged authority", async () =>
   const fixture = packedWriteFixture(
     sdk([], {
       uploadPacked: () => ({
+        ...packedSurface,
         add: consume,
         cancel() {
           return undefined;
@@ -228,6 +244,7 @@ it("late acknowledgement after caller abort is joined before reader and SDK shut
         return sdkClosed.promise;
       },
       uploadPacked: () => ({
+        ...packedSurface,
         add: consume,
         cancel() {
           return undefined;
@@ -300,6 +317,7 @@ it("aborted observation joins source finalization and keeps late producer and cl
         return Promise.resolve();
       },
       uploadPacked: () => ({
+        ...packedSurface,
         async add(input) {
           source = input;
           const ownedReader = input.getReader();

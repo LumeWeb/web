@@ -245,6 +245,107 @@ it("denies packed operations to connections that are not the owner", async () =>
   }
 });
 
+it("freeing a failed connection upload reports cleanup instead of an unhandled rejection", async () => {
+  const unhandled: unknown[] = [];
+  const record = (error: unknown) => unhandled.push(error);
+  process.on("unhandledRejection", record);
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: mock.actor("failed writer"),
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      try {
+        const upload = sdk.uploadPacked();
+        await expect(
+          upload.add(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.error(new Error("reader failed"));
+              },
+            }),
+          ),
+        ).rejects.toBeInstanceOf(Error);
+        upload.free();
+        // Let the cleanup the free started settle before looking for a leak.
+        await new Promise((settle) => setTimeout(settle, 10));
+        expect(unhandled).toEqual([]);
+        // The failed stream is the add's error, not a cleanup failure.
+        await expect(sdk.close()).resolves.toBeUndefined();
+      } finally {
+        await server.close();
+      }
+    });
+  } finally {
+    process.off("unhandledRejection", record);
+    await mock.close();
+  }
+});
+
+it("freeing a healthy connection upload leaves the session clean", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: mock.actor("clean writer"),
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      try {
+        const upload = sdk.uploadPacked();
+        await upload.add(source([1]));
+        upload.free();
+        // The cancel the free sends must not be aborted by the free itself.
+        await new Promise((settle) => setTimeout(settle, 10));
+        await expect(sdk.close()).resolves.toBeUndefined();
+      } finally {
+        await server.close();
+      }
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
+it("a connection refuses a shard total above 256 before the upload starts", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: mock.actor("large geometry"),
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      try {
+        expect(() =>
+          sdk.uploadPacked({ dataShards: 250, parityShards: 7 }),
+        ).toThrow(/Unsupported packed configuration/);
+        const accepted = sdk.uploadPacked({
+          dataShards: 64,
+          parityShards: 192,
+        });
+        accepted.cancel();
+      } finally {
+        await sdk.close();
+        await server.close();
+      }
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
 it("closing a session keeps the objects it already committed", async () => {
   const mock = createMockSia();
   try {

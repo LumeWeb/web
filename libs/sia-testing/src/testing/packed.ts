@@ -47,6 +47,8 @@ export interface PackedBackend {
   track<T>(work: () => Promise<T>): Promise<T>;
 }
 export interface PackedObject {
+  [Symbol.dispose](): void;
+  free(): void;
   id(): string;
   readonly [packedOwnership]: "packed-object";
   /** Validates ownership only; no sealed record or cryptographic proof is produced. */
@@ -56,6 +58,7 @@ export interface PackedObject {
 export interface PackedOptions {
   readonly dataShards?: number;
   readonly maxBufferedSlabs?: number;
+  readonly onShardUploaded?: (progress: PackedShardProgress) => void;
   readonly parityShards?: number;
 }
 export interface PackedSdk<P extends "browser" | "node"> {
@@ -79,13 +82,28 @@ export interface PackedSdkOptions<P extends "browser" | "node"> {
   readonly maxObjects: number;
   readonly platform: P;
 }
+/** One synthetic shard completion; no host transferred anything to produce it. */
+export interface PackedShardProgress {
+  readonly elapsedMs: number;
+  readonly hostKey: string;
+  readonly shardIndex: number;
+  readonly shardSize: number;
+  readonly slabIndex: number;
+}
 export interface PackedUpload<P extends "browser" | "node"> {
+  [Symbol.dispose](): void;
   add(
     stream: ReadableStream<Uint8Array>,
   ): Promise<P extends "node" ? bigint : number>;
   cancel(): void;
+  /** Mock-only: awaits the cleanup `free` starts. The real handle has no promise. */
   dispose(): Promise<void>;
   finalize(): Promise<PackedObject[]>;
+  free(): void;
+  length(): P extends "node" ? bigint : number;
+  optimalDataSize(): P extends "node" ? bigint : number;
+  remaining(): P extends "node" ? bigint : number;
+  slabs(): P extends "node" ? bigint : number;
 }
 interface Reservation {
   admit?(limit: number): Promise<PayloadSpool>;
@@ -264,8 +282,15 @@ export function createPackedSdk<P extends "browser" | "node">(
       if (
         Object.keys(configuration).some(
           (k) =>
-            !["dataShards", "maxBufferedSlabs", "parityShards"].includes(k),
+            ![
+              "dataShards",
+              "maxBufferedSlabs",
+              "onShardUploaded",
+              "parityShards",
+            ].includes(k),
         ) ||
+        (configuration.onShardUploaded !== undefined &&
+          typeof configuration.onShardUploaded !== "function") ||
         [
           configuration.dataShards,
           configuration.parityShards,
@@ -273,6 +298,52 @@ export function createPackedSdk<P extends "browser" | "node">(
         ].some((n) => n !== undefined && (!Number.isSafeInteger(n) || n < 1))
       )
         throw fail("invalid-input", "Unsupported packed configuration");
+      // A packed upload reports the shards its adds encode to. The mock stages
+      // whole objects, so the figures are the SDK's defaults, not measurements.
+      const dataShards = configuration.dataShards ?? 10;
+      const parityShards = configuration.parityShards ?? 20;
+      // UploadOptions::validate (sia_storage_wasm/v0.8.5) caps the total at
+      // MAX_TOTAL_SHARDS = 256.
+      if (dataShards + parityShards > 256)
+        throw fail("invalid-input", "Unsupported packed configuration");
+      const shardBytes = 4_194_304;
+      const slabCapacity = dataShards * shardBytes;
+      const packedNumber = (value: number) =>
+        (options.platform === "node"
+          ? BigInt(value)
+          : value) as P extends "node" ? bigint : number;
+      const reportShard = configuration.onShardUploaded;
+      let reportedBytes = 0;
+      const reportShards = (length: number): void => {
+        if (reportShard === undefined) return;
+        // An empty add spawns no slab, so the SDK reports no shard for it.
+        if (length === 0) return;
+        const shardSize = shardBytes;
+        // Slab indexes are absolute to the handle, so an add that stays inside
+        // the current slab reports that slab again instead of opening a new one.
+        const firstSlab = Math.floor(reportedBytes / slabCapacity);
+        const lastSlab = Math.ceil((reportedBytes + length) / slabCapacity);
+        for (let slab = firstSlab; slab < lastSlab; slab++) {
+          for (
+            let shardIndex = 0;
+            shardIndex < dataShards + parityShards;
+            shardIndex++
+          ) {
+            try {
+              reportShard({
+                elapsedMs: 0,
+                hostKey: `ed25519:${shardIndex.toString(16).padStart(64, "0")}`,
+                shardIndex,
+                shardSize,
+                slabIndex: slab,
+              });
+            } catch {
+              // The WASM binding does not propagate a JavaScript callback's throw.
+            }
+          }
+        }
+        reportedBytes += length;
+      };
       const reservation = backend.reserve();
       const cancelled = new AbortController();
       const uploadSignal = AbortSignal.any([signal, cancelled.signal]);
@@ -281,6 +352,7 @@ export function createPackedSdk<P extends "browser" | "node">(
       let bytes = 0;
       let busy = false;
       let ended = false;
+      let freed = false;
       let current: Promise<unknown> | undefined;
       let disposal: Promise<void> | undefined;
       function available() {
@@ -359,7 +431,7 @@ export function createPackedSdk<P extends "browser" | "node">(
               },
             );
             try {
-              return await effect("packed-add", uploadSignal, () => {
+              const added = await effect("packed-add", uploadSignal, () => {
                 inputs.push(input);
                 bytes += input.length;
                 return (
@@ -368,6 +440,8 @@ export function createPackedSdk<P extends "browser" | "node">(
                     : input.length
                 ) as P extends "node" ? bigint : number;
               });
+              reportShards(input.length);
+              return added;
             } catch (error) {
               try {
                 await reservation.discard?.(input as FinishedPayload);
@@ -463,6 +537,48 @@ export function createPackedSdk<P extends "browser" | "node">(
             return result;
           });
         },
+        free() {
+          if (freed || disposal) return;
+          freed = true;
+          cancelled.abort();
+          ended = true;
+          // Tracked so close() awaits the retirement and reports a discard that
+          // failed; the handle stays listed until it settles for the same
+          // reason.
+          disposal = track(async () => {
+            await discardInputs();
+            try {
+              reservation.release();
+            } catch (error) {
+              failures.push(error);
+              errors.push(error);
+            }
+            uploads.delete(upload);
+            if (failures.length > 0)
+              throw new AggregateError(
+                failures,
+                "Packed source cleanup failed",
+              );
+          });
+          // The rejection is kept in errors for close(); this handler only keeps
+          // a free that nobody observes from becoming an unhandled rejection.
+          void disposal.catch(() => undefined);
+        },
+        length() {
+          return packedNumber(bytes);
+        },
+        optimalDataSize() {
+          return packedNumber(slabCapacity);
+        },
+        remaining() {
+          return packedNumber(slabCapacity - (bytes % slabCapacity));
+        },
+        slabs() {
+          return packedNumber(Math.max(1, Math.ceil(bytes / slabCapacity)));
+        },
+        [Symbol.dispose]() {
+          this.free();
+        },
       };
       uploads.add(upload);
       return upload;
@@ -492,6 +608,9 @@ export function packedObjectHandles(
     };
     const object = Object.freeze(
       Object.assign(Object.create(null), {
+        free() {
+          /* The mock keeps no native handle to release. */
+        },
         id: () => id,
         seal(this: PackedObject, selected: PackedAppKey) {
           if (this !== object)
@@ -499,6 +618,9 @@ export function packedObjectHandles(
           own(object);
           if (selected !== appKey)
             throw fail("foreign-handle", "Unknown packed app key");
+        },
+        [Symbol.dispose]() {
+          /* The mock keeps no native handle to release. */
         },
         updateMetadata(this: PackedObject, metadata: Uint8Array) {
           if (this !== object)
