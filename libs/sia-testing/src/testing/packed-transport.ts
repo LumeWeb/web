@@ -399,7 +399,10 @@ function options(value: unknown): PackedOptions {
   };
   const selected: { -readonly [K in keyof PackedOptions]: PackedOptions[K] } =
     {};
-  for (const key of supported as (keyof PackedOptions)[]) {
+  const numeric = supported as (
+    "dataShards" | "maxBufferedSlabs" | "parityShards"
+  )[];
+  for (const key of numeric) {
     const value = count(key);
     if (value !== undefined) selected[key] = value;
   }
