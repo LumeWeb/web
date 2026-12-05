@@ -230,9 +230,9 @@ it("only original session capabilities can mutate and invalid admission reads no
         const packed = sdk.uploadPacked();
         expect(() =>
           sdk.uploadPacked({
-            // @ts-expect-error Host progress is outside the supported mock contract.
-            onShardUploaded() {
-              throw new Error("unsupported callback invoked");
+            // @ts-expect-error Host progress arrives from the destination, not from this mock.
+            shardReporter() {
+              throw new Error("unsupported option invoked");
             },
           }),
         ).toThrow();
@@ -359,6 +359,143 @@ it("acknowledged partial finalization IDs remain readable after closing the SDK 
       }
       await packed.dispose();
       await sdk.close();
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
+it("each successful add reports one synthetic shard per shard", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const actor = mock.actor("writer");
+      const sdk = mock.packedSdk({
+        access: run.ownerAccess,
+        as: actor,
+        maxBytes: 8,
+        maxObjects: 3,
+        platform: "browser",
+      });
+      const reports: {
+        hostKey: string;
+        shardIndex: number;
+        shardSize: number;
+        slabIndex: number;
+      }[] = [];
+      const packed = sdk.uploadPacked({
+        dataShards: 1,
+        onShardUploaded: (shard) => reports.push(shard),
+        parityShards: 1,
+      });
+      await packed.add(source(1));
+      expect(reports).toHaveLength(2);
+      expect(reports.map((shard) => shard.shardIndex)).toEqual([0, 1]);
+      expect(reports.every((shard) => shard.slabIndex === 0)).toBe(true);
+      expect(reports.every((shard) => shard.shardSize === 4_194_304)).toBe(
+        true,
+      );
+      expect(reports[0]!.hostKey).toMatch(/^ed25519:[0-9a-f]{64}$/);
+
+      await packed.add(source(2));
+      expect(reports).toHaveLength(4);
+      expect(reports.slice(2).map((shard) => shard.slabIndex)).toEqual([1, 1]);
+      await packed.finalize();
+      await sdk.close();
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
+it("a failed add reports no shard", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const actor = mock.actor("writer");
+      const sdk = mock.packedSdk({
+        access: run.ownerAccess,
+        as: actor,
+        maxBytes: 8,
+        maxObjects: 2,
+        platform: "browser",
+      });
+      const reports: number[] = [];
+      const packed = sdk.uploadPacked({
+        dataShards: 1,
+        onShardUploaded: (shard) => reports.push(shard.slabIndex),
+        parityShards: 1,
+      });
+      mock.mutationFaults.fail(
+        { actor, operation: "packed-add", stage: "beforeCommit" },
+        { code: "unavailable", times: 1 },
+      );
+      await expect(packed.add(source(1))).rejects.toMatchObject({
+        code: "unavailable",
+      });
+      expect(reports).toEqual([]);
+      await packed.dispose();
+      await sdk.close();
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
+it("a throwing shard callback does not fail the add", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const sdk = mock.packedSdk({
+        access: run.ownerAccess,
+        as: mock.actor("writer"),
+        maxBytes: 8,
+        maxObjects: 2,
+        platform: "browser",
+      });
+      const packed = sdk.uploadPacked({
+        dataShards: 1,
+        onShardUploaded: () => {
+          throw new Error("listener broke");
+        },
+        parityShards: 1,
+      });
+      await expect(packed.add(source(1, 2))).resolves.toBe(2);
+      await packed.finalize();
+      await sdk.close();
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
+it("a packed handle exposes the SDK's counters and free", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const sdk = mock.packedSdk({
+        access: run.ownerAccess,
+        as: mock.actor("counters"),
+        maxBytes: 8,
+        maxObjects: 2,
+        platform: "browser",
+      });
+      const packed = sdk.uploadPacked({ dataShards: 1, parityShards: 1 });
+      expect(packed.optimalDataSize()).toBe(4_194_304);
+      expect(packed.remaining()).toBe(4_194_304);
+      expect(packed.slabs()).toBe(1);
+      expect(packed.length()).toBe(0);
+      expect(await packed.add(source(1, 2, 3))).toBe(3);
+      expect(packed.length()).toBe(3);
+      expect(packed.remaining()).toBe(4_194_304 - 3);
+      const objects = await packed.finalize();
+      expect(typeof objects[0]!.free).toBe("function");
+      objects[0]!.free();
+      // Freeing twice and disposing matches the SDK's own handle, which is
+      // released at most once.
+      packed.free();
+      packed.free();
+      await packed.dispose();
     });
   } finally {
     await mock.close();

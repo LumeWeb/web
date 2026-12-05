@@ -226,6 +226,13 @@ export function createMockPackedSdk<P extends "browser" | "node">(
       const uploadSignal = () =>
         AbortSignal.any([lifetime.signal, cancelled.signal]);
       const failures: unknown[] = [];
+      const shardBytes = 4_194_304;
+      const slabCapacity = (configuration.dataShards ?? 10) * shardBytes;
+      const packedNumber = (value: number) =>
+        (options.platform === "node" ? BigInt(value) : value) as P extends
+          "node"
+          ? bigint
+          : number;
       let admittedUpload: Promise<string> | undefined;
       let busy = false;
       let ended = false;
@@ -375,6 +382,24 @@ export function createMockPackedSdk<P extends "browser" | "node">(
               return unresolvable();
             return value.objects.map(handle);
           });
+        },
+        free() {
+          void this.dispose();
+        },
+        length() {
+          return packedNumber(sent);
+        },
+        optimalDataSize() {
+          return packedNumber(slabCapacity);
+        },
+        remaining() {
+          return packedNumber(slabCapacity - (sent % slabCapacity));
+        },
+        slabs() {
+          return packedNumber(Math.max(1, Math.ceil(sent / slabCapacity)));
+        },
+        [Symbol.dispose]() {
+          void this.dispose();
         },
       };
       uploads.add(upload);

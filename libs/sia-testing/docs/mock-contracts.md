@@ -446,9 +446,8 @@ owner access and actor capabilities. `platform` is `"node"` or `"browser"`;
 `add(stream)` returns `Promise<bigint>` or `Promise<number>` respectively,
 matching that part of SDK 0.2.0. The handle from `uploadPacked(options?)` is
 synchronous. The supported options are positive safe integer `dataShards`,
-`parityShards` and `maxBufferedSlabs`. They validate caller configuration;
-they do not change simulated storage layout. Host progress callbacks are
-unsupported and reject before admission.
+`parityShards`, `maxBufferedSlabs` and an `onShardUploaded` callback. The counts
+validate caller configuration; they do not change simulated storage layout.
 
 ```ts
 const sdk = mock.packedSdk({
@@ -478,6 +477,25 @@ try {
   await sdk.close();
 }
 ```
+
+A successful add reports one synthetic shard per encoded shard through
+`onShardUploaded`, using `shardSize` 4 MiB, zero `elapsedMs` and a host key built
+from the shard index, as `mock.uploadSdk` does for single uploads. Slab indexes
+continue across the adds of one handle. A failed add reports nothing, and a
+throwing callback cannot fail the add because the WASM binding does not
+propagate the throw. Nothing here simulates a host transfer, transfer timing, a
+host retry or a native slab: a repeated shard never arrives from this mock, so
+a consumer's own deduplication needs a different double. The connection-backed
+packed session in `client.ts` rejects `onShardUploaded`, because a callback
+cannot cross a connection.
+
+The handle also mirrors the rest of SDK 0.2.0's `PackedUpload`: `free()`,
+`length()`, `optimalDataSize()`, `remaining()`, `slabs()` and
+`[Symbol.dispose]()`, plus a mock-only `dispose()` promise that awaits the
+cleanup `free()` starts. `length` counts bytes added, `optimalDataSize` is
+`dataShards × 4 MiB`, and `remaining` and `slabs` follow from that size. Each
+object carries `free()` and `[Symbol.dispose]()` as well. These members release
+nothing native and report the simulated layout, not measurements.
 
 Each successful add produces one independently pinnable object, including a
 zero-byte input. No adds produces no objects. IDs use the run identity and
