@@ -486,8 +486,10 @@ throwing callback cannot fail the add because the WASM binding does not
 propagate the throw. Nothing here simulates a host transfer, transfer timing, a
 host retry or a native slab: a repeated shard never arrives from this mock, so
 a consumer's own deduplication needs a different double. The connection-backed
-packed session in `client.ts` rejects `onShardUploaded`, because a callback
-cannot cross a connection.
+packed session carries the same callback: a function cannot cross the
+connection, so the server keeps each upload's reports and returns them with the
+add that produced them, and the client raises the callback as the reply is
+read.
 
 The handle also mirrors the rest of SDK 0.2.0's `PackedUpload`: `free()`,
 `length()`, `optimalDataSize()`, `remaining()`, `slabs()` and

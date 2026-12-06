@@ -14,6 +14,7 @@ import {
   type PackedObjectState,
   type PackedOptions,
   type PackedSdk,
+  type PackedShardProgress,
   type PackedUpload,
 } from "./packed.js";
 import type {
@@ -218,8 +219,15 @@ export function createMockPackedSdk<P extends "browser" | "node">(
       if (
         Object.keys(configuration).some(
           (k) =>
-            !["dataShards", "maxBufferedSlabs", "parityShards"].includes(k),
+            ![
+              "dataShards",
+              "maxBufferedSlabs",
+              "onShardUploaded",
+              "parityShards",
+            ].includes(k),
         ) ||
+        (configuration.onShardUploaded !== undefined &&
+          typeof configuration.onShardUploaded !== "function") ||
         [
           configuration.dataShards,
           configuration.parityShards,
@@ -280,7 +288,10 @@ export function createMockPackedSdk<P extends "browser" | "node">(
             "packed-upload",
             { session: await admitted() },
             {
-              body: JSON.stringify({ options: configuration }),
+              body: JSON.stringify({
+                options: configuration,
+                progress: configuration.onShardUploaded !== undefined,
+              }),
               signal: uploadSignal(),
             },
           );
@@ -333,6 +344,10 @@ export function createMockPackedSdk<P extends "browser" | "node">(
               value.bytes !== bytes.length
             )
               return unresolvable();
+            for (const shard of readShards(
+              (value as Record<string, unknown>).shards,
+            ))
+              configuration.onShardUploaded?.(shard);
             sent += bytes.length;
             return (
               options.platform === "node" ? BigInt(bytes.length) : bytes.length
@@ -564,6 +579,28 @@ function readObjectSummary(value: unknown): ObjectSummary {
   };
 }
 
+function readShards(value: unknown): PackedShardProgress[] {
+  if (!Array.isArray(value)) return unresolvable();
+  return value.map((entry) => {
+    if (!entry || typeof entry !== "object") return unresolvable();
+    const shard = entry as Record<string, unknown>;
+    if (
+      typeof shard.elapsedMs !== "number" ||
+      typeof shard.hostKey !== "string" ||
+      typeof shard.shardIndex !== "number" ||
+      typeof shard.shardSize !== "number" ||
+      typeof shard.slabIndex !== "number"
+    )
+      return unresolvable();
+    return {
+      elapsedMs: shard.elapsedMs,
+      hostKey: shard.hostKey,
+      shardIndex: shard.shardIndex,
+      shardSize: shard.shardSize,
+      slabIndex: shard.slabIndex,
+    };
+  });
+}
 function readSummary(value: unknown): MockObjectSummary {
   if (!value || typeof value !== "object") return unresolvable();
   const record = value as Record<string, unknown>;
