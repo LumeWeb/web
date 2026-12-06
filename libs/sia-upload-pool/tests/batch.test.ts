@@ -455,6 +455,25 @@ it("a throwing onProgressUnavailable leaves the upload succeeding", async () => 
   expect(outcomes[0]).toMatchObject({ ok: true });
 });
 
+it("announces each item's outcome as it is fixed", async () => {
+  const fake = makeSession({ addError: new Error("busy") });
+  const settled: string[] = [];
+  let through = 0;
+  const outcomes = await runUploadBatch([item("a", 10), item("b", 0)], {
+    commits: 1,
+    onItemSettled: (id) => {
+      settled.push(id);
+      through += 1;
+      // A listener that throws must not fail the write it describes.
+      if (through === 1) throw new Error("listener broke");
+    },
+    session: fake.session,
+    slabDepth: 1,
+  });
+  expect(outcomes[1]).toMatchObject({ committed: false });
+  expect(settled).toEqual(["b", "a"]);
+});
+
 it("a refused add releases the source it never read", async () => {
   const fake = makeSession({ addError: new Error("busy") });
   let cancelled = false;

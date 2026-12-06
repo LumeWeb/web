@@ -98,6 +98,12 @@ export interface RunBatchOptions<Object extends WriteObject> {
    * costs bandwidth rather than creating a second object.
    */
   readonly isRetryable?: (error: unknown) => boolean;
+  /**
+   * Called once per item, as its outcome is fixed. A caller that needs to know
+   * whether a port still held the item's account at that moment reads its own
+   * state here rather than after the batch, when later items have also run.
+   */
+  readonly onItemSettled?: (id: string) => void;
   readonly onProgress?: (progress: GroupProgress) => void;
   /**
    * Called once when a port refuses `onShardUploaded`, so the caller can stop
@@ -164,28 +170,37 @@ export async function runUploadBatch<Object extends WriteObject>(
   const results: (ItemOutcome | undefined)[] = Array.from({
     length: items.length,
   });
+  const settle = (index: number, outcome: ItemOutcome): void => {
+    if (results[index] !== undefined) return;
+    results[index] = outcome;
+    try {
+      options.onItemSettled?.(items[index]!.id);
+    } catch {
+      // Reporting cannot change whether a remote write committed.
+    }
+  };
   const eligible: { index: number; item: PooledItem }[] = [];
   items.forEach((item, index) => {
     // An empty file produces no slab, and indexd refuses an object with none,
     // so it is refused before a group forms rather than after a commit is spent.
     if (item.size === 0) {
-      results[index] = {
+      settle(index, {
         committed: false,
         error: "Empty files cannot be pinned to Sia",
         ok: false,
         retryable: false,
-      };
+      });
       return;
     }
     // Planning reads every size, so one unusable size would reject the whole
     // batch. The item fails on its own and the rest still upload.
     if (!Number.isSafeInteger(item.size) || item.size < 0) {
-      results[index] = {
+      settle(index, {
         committed: false,
         error: `Item size is unusable for ${item.id}`,
         ok: false,
         retryable: false,
-      };
+      });
       return;
     }
     eligible.push({ index, item });
@@ -223,9 +238,6 @@ export async function runUploadBatch<Object extends WriteObject>(
       return { index, item: items[index]! };
     });
     const indexes = slots.map((slot) => slot.index);
-    const settle = (index: number, outcome: ItemOutcome): void => {
-      results[index] ??= outcome;
-    };
     const retryableFor = (error: unknown): boolean => {
       if (!options.isRetryable) return true;
       try {
