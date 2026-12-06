@@ -184,12 +184,19 @@ export function createPackedTransport(
     if (operation === "packed-finalize") {
       const settled = upload(target, body.upload);
       const detach = cancelOn(signal, settled);
+      const send = (object: PackedObject) => {
+        target.objects.set(object.id(), object);
+        return {
+          createdAt: object.createdAt().toISOString(),
+          id: object.id(),
+          metadata: [...object.metadata()],
+          size: object.size(),
+          updatedAt: object.updatedAt().toISOString(),
+        };
+      };
       try {
         return Response.json({
-          objects: (await settled.finalize()).map((object) => {
-            target.objects.set(object.id(), object);
-            return object.id();
-          }),
+          objects: (await settled.finalize()).map(send),
         });
       } catch (error) {
         if (!(error instanceof PackedFinalizeError)) throw error;
@@ -198,10 +205,7 @@ export function createPackedTransport(
         return Response.json(
           {
             code: failureCode(error.cause),
-            objects: error.objects.map((object) => {
-              target.objects.set(object.id(), object);
-              return object.id();
-            }),
+            objects: error.objects.map(send),
           },
           { status: 409 },
         );

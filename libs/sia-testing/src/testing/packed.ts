@@ -48,13 +48,35 @@ export interface PackedBackend {
 }
 export interface PackedObject {
   [Symbol.dispose](): void;
+  createdAt(): Date;
+  encodedSize(): number;
   free(): void;
   id(): string;
+  metadata(): Uint8Array;
   readonly [packedOwnership]: "packed-object";
   /** Validates ownership only; no sealed record or cryptographic proof is produced. */
   seal(key: PackedAppKey): void;
+  size(): number;
+  slabs(): PackedSlab[];
+  updatedAt(): Date;
   updateMetadata(metadata: Uint8Array): void;
 }
+
+/**
+ * What a packed object reports. `dataShards` and `parityShards` are the
+ * geometry the object was written with; the mock derives slabs and encoded
+ * size from them instead of storing a native layout.
+ */
+export interface PackedObjectState {
+  readonly createdAt: Date;
+  readonly dataShards: number;
+  readonly id: string;
+  metadata: Uint8Array;
+  readonly parityShards: number;
+  readonly size: number;
+  readonly updatedAt: Date;
+}
+
 export interface PackedOptions {
   readonly dataShards?: number;
   readonly maxBufferedSlabs?: number;
@@ -90,6 +112,16 @@ export interface PackedShardProgress {
   readonly shardSize: number;
   readonly slabIndex: number;
 }
+/** One slab of an object, shaped like the SDK's `Slab` without host sectors. */
+export interface PackedSlab {
+  encryptionKey: string;
+  length: number;
+  minShards: number;
+  offset: number;
+  sectors: { hostKey: string; root: string }[];
+  version: number;
+}
+
 export interface PackedUpload<P extends "browser" | "node"> {
   [Symbol.dispose](): void;
   add(
@@ -138,10 +170,7 @@ export function createPackedSdk<P extends "browser" | "node">(
       publicKey: { value: () => backend.publicKey() },
     }),
   ) as PackedAppKey;
-  const objects = new WeakMap<
-    PackedObject,
-    { id: string; metadata: Uint8Array }
-  >();
+  const objects = new WeakMap<PackedObject, PackedObjectState>();
   const uploads = new Set<PackedUpload<P>>();
   const pending = new Set<Promise<unknown>>();
   const errors: unknown[] = [];
@@ -509,7 +538,19 @@ export function createPackedSdk<P extends "browser" | "node">(
                         receipt.objectId = id;
                       },
                     );
-                    result.push(handle(id));
+                    const state = backend.objectState(id);
+                    const now = new Date();
+                    result.push(
+                      handle({
+                        createdAt: state?.createdAt ?? now,
+                        dataShards,
+                        id,
+                        metadata: state?.metadata ?? new Uint8Array(),
+                        parityShards,
+                        size: state?.size ?? input.length,
+                        updatedAt: state?.updatedAt ?? now,
+                      }),
+                    );
                   },
                 );
               }
@@ -586,23 +627,23 @@ export function createPackedSdk<P extends "browser" | "node">(
  */
 export function packedObjectHandles(
   appKey: PackedAppKey,
-  own: (object: PackedObject) => { id: string; metadata: Uint8Array },
-  register: (
-    object: PackedObject,
-    record: { id: string; metadata: Uint8Array },
-  ) => void,
-): (id: string) => PackedObject {
-  return (id) => {
-    const record: { id: string; metadata: Uint8Array } = {
-      id,
-      metadata: new Uint8Array(),
+  own: (object: PackedObject) => PackedObjectState,
+  register: (object: PackedObject, state: PackedObjectState) => void,
+): (initial: PackedObjectState) => PackedObject {
+  return (initial) => {
+    const state: PackedObjectState = {
+      ...initial,
+      metadata: new Uint8Array(initial.metadata),
     };
     const object = Object.freeze(
       Object.assign(Object.create(null), {
+        createdAt: () => new Date(state.createdAt),
+        encodedSize: () => objectEncodedSize(state),
         free() {
           /* The mock keeps no native handle to release. */
         },
-        id: () => id,
+        id: () => state.id,
+        metadata: () => new Uint8Array(state.metadata),
         seal(this: PackedObject, selected: PackedAppKey) {
           if (this !== object)
             throw fail("foreign-handle", "Unknown packed object");
@@ -610,18 +651,49 @@ export function packedObjectHandles(
           if (selected !== appKey)
             throw fail("foreign-handle", "Unknown packed app key");
         },
+        size: () => state.size,
+        slabs: () => objectSlabs(state),
         [Symbol.dispose]() {
           /* The mock keeps no native handle to release. */
         },
+        updatedAt: () => new Date(state.updatedAt),
         updateMetadata(this: PackedObject, metadata: Uint8Array) {
           if (this !== object)
             throw fail("foreign-handle", "Unknown packed object");
           own(object);
-          record.metadata = snapshotApplicationMetadata(metadata);
+          state.metadata = snapshotApplicationMetadata(metadata);
         },
       }),
     ) as PackedObject;
-    register(object, record);
+    register(object, state);
     return object;
   };
 }
+
+/** Bytes in one sector, the SDK's default for packed uploads. */
+const SHARD_BYTES = 4_194_304;
+
+function objectEncodedSize(state: PackedObjectState): number {
+  const optimal = state.dataShards * SHARD_BYTES;
+  return (
+    Math.ceil(state.size / optimal) *
+    (state.dataShards + state.parityShards) *
+    SHARD_BYTES
+  );
+}
+
+function objectSlabs(state: PackedObjectState): PackedSlab[] {
+  const optimal = state.dataShards * SHARD_BYTES;
+  const count = Math.ceil(state.size / optimal);
+  return Array.from({ length: count }, (_, index) => ({
+    encryptionKey: "",
+    length: Math.min(optimal, state.size - index * optimal),
+    minShards: state.dataShards,
+    offset: index * optimal,
+    // The mock has no hosts, so a slab names no sectors.
+    sectors: [],
+    version: 0,
+  }));
+}
+
+

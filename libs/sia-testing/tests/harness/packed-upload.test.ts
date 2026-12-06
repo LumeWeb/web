@@ -489,6 +489,22 @@ it("a packed handle exposes the SDK's counters and free", async () => {
       expect(packed.length()).toBe(3);
       expect(packed.remaining()).toBe(4_194_304 - 3);
       const objects = await packed.finalize();
+      expect(objects[0]!.size()).toBe(3);
+      expect(objects[0]!.metadata()).toEqual(new Uint8Array());
+      expect(objects[0]!.createdAt()).toBeInstanceOf(Date);
+      expect(objects[0]!.updatedAt()).toBeInstanceOf(Date);
+      // dataShards 1 and parityShards 1 encode one sector of data into two.
+      expect(objects[0]!.encodedSize()).toBe(2 * 4_194_304);
+      expect(objects[0]!.slabs()).toEqual([
+        {
+          encryptionKey: "",
+          length: 3,
+          minShards: 1,
+          offset: 0,
+          sectors: [],
+          version: 0,
+        },
+      ]);
       expect(typeof objects[0]!.free).toBe("function");
       objects[0]!.free();
       // Freeing twice and disposing matches the SDK's own handle, which is

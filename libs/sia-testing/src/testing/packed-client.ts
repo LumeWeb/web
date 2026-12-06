@@ -11,6 +11,7 @@ import {
   PackedFinalizeError,
   type PackedObject,
   packedObjectHandles,
+  type PackedObjectState,
   type PackedOptions,
   type PackedSdk,
   type PackedUpload,
@@ -30,16 +31,20 @@ export interface MockPackedSdkOptions<P extends "browser" | "node"> {
   readonly platform: P;
 }
 
+interface ObjectSummary {
+  readonly createdAt: Date;
+  readonly id: string;
+  readonly metadata: Uint8Array;
+  readonly size: number;
+  readonly updatedAt: Date;
+}
 export function createMockPackedSdk<P extends "browser" | "node">(
   connection: MockConnection,
   credential: MockCredential,
   options: MockPackedSdkOptions<P>,
 ): PackedSdk<P> {
   const { lifetime, send } = createMockCalls(connection, credential);
-  const objects = new WeakMap<
-    PackedObject,
-    { id: string; metadata: Uint8Array }
-  >();
+  const objects = new WeakMap<PackedObject, PackedObjectState>();
   const uploads = new Set<PackedUpload<P>>();
   const pending = new Set<Promise<unknown>>();
   const errors: unknown[] = [];
@@ -227,7 +232,9 @@ export function createMockPackedSdk<P extends "browser" | "node">(
         AbortSignal.any([lifetime.signal, cancelled.signal]);
       const failures: unknown[] = [];
       const shardBytes = 4_194_304;
-      const slabCapacity = (configuration.dataShards ?? 10) * shardBytes;
+      const dataShards = configuration.dataShards ?? 10;
+      const parityShards = configuration.parityShards ?? 20;
+      const slabCapacity = dataShards * shardBytes;
       const packedNumber = (value: number) =>
         (options.platform === "node" ? BigInt(value) : value) as P extends
           "node"
@@ -380,7 +387,13 @@ export function createMockPackedSdk<P extends "browser" | "node">(
             if (response.status === 409 && partial(value))
               throw new PackedFinalizeError(
                 domainError("packed-finalize", value),
-                value.objects.map(handle),
+                value.objects.map((entry) =>
+                  handle({
+                    ...readObjectSummary(entry),
+                    dataShards,
+                    parityShards,
+                  }),
+                ),
               );
             if (!response.ok)
               throw replyError(response, "packed-finalize", value);
@@ -388,11 +401,12 @@ export function createMockPackedSdk<P extends "browser" | "node">(
               !value ||
               typeof value !== "object" ||
               !("objects" in value) ||
-              !Array.isArray(value.objects) ||
-              !value.objects.every(isIdentifier)
+              !Array.isArray(value.objects)
             )
               return unresolvable();
-            return value.objects.map(handle);
+            return value.objects.map((entry) =>
+              handle({ ...readObjectSummary(entry), dataShards, parityShards }),
+            );
           });
         },
         free() {
@@ -426,13 +440,12 @@ function fail(code: string, message: string) {
 function isIdentifier(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 }
-function partial(value: unknown): value is { objects: string[] } {
+function partial(value: unknown): value is { objects: unknown[] } {
   return (
     !!value &&
     typeof value === "object" &&
     "objects" in value &&
-    Array.isArray(value.objects) &&
-    value.objects.every(isIdentifier)
+    Array.isArray(value.objects)
   );
 }
 function readAccount(value: unknown): MockAccount {
@@ -524,6 +537,33 @@ function readMetadata(value: unknown): Uint8Array {
     return unresolvable();
   return Uint8Array.from(value as number[]);
 }
+function readObjectSummary(value: unknown): ObjectSummary {
+  if (!value || typeof value !== "object") return unresolvable();
+  const record = value as Record<string, unknown>;
+  const createdAt = new Date(String(record.createdAt));
+  const updatedAt = new Date(String(record.updatedAt));
+  if (
+    !isIdentifier(record.id) ||
+    typeof record.size !== "number" ||
+    !Number.isSafeInteger(record.size) ||
+    record.size < 0 ||
+    !Array.isArray(record.metadata) ||
+    !record.metadata.every(
+      (byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255,
+    ) ||
+    Number.isNaN(createdAt.getTime()) ||
+    Number.isNaN(updatedAt.getTime())
+  )
+    return unresolvable();
+  return {
+    createdAt,
+    id: record.id,
+    metadata: Uint8Array.from(record.metadata as number[]),
+    size: record.size,
+    updatedAt,
+  };
+}
+
 function readSummary(value: unknown): MockObjectSummary {
   if (!value || typeof value !== "object") return unresolvable();
   const record = value as Record<string, unknown>;
