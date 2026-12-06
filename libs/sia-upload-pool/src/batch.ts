@@ -487,6 +487,8 @@ export async function runUploadBatch<Object extends WriteObject>(
         const objectId = object.id();
         // A file withdrawn before its pin started is committed but unpinned:
         // pinning it would act for someone who already stopped the upload.
+        // Only a file whose bytes were added reaches here; one withdrawn
+        // before its own add was settled as cancelled in the add loop.
         if (entry.slot.item.signal?.aborted) {
           settle(entry.slot.index, {
             acknowledgedObjectIds: [objectId],
