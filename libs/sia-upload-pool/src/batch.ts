@@ -543,11 +543,12 @@ export async function runUploadBatch<Object extends WriteObject>(
       for (const [position, entry] of accepted.entries()) {
         const object = finalized[position]!;
         const objectId = object.id();
-        // A file withdrawn before its pin started is committed but unpinned:
-        // pinning it would act for someone who already stopped the upload.
-        // Only a file whose bytes were added reaches here; one withdrawn
-        // before its own add was settled as cancelled in the add loop.
-        if (entry.slot.item.signal?.aborted) {
+        // A file withdrawn, or a batch stopped, before its pin started is
+        // committed but unpinned: pinning it would act for someone who already
+        // stopped the upload. Only a file whose bytes were added reaches here;
+        // one withdrawn before its own add was settled as cancelled in the add
+        // loop.
+        if (entry.slot.item.signal?.aborted || options.signal?.aborted) {
           settle(entry.slot.index, {
             acknowledgedObjectIds: [objectId],
             committed: true,
@@ -559,9 +560,10 @@ export async function runUploadBatch<Object extends WriteObject>(
         scheduled = true;
         pinWork.push(
           pinPool(async () => {
-            // The item may have been withdrawn while this pin waited for a
-            // permit; pinning it would act for someone who stopped the upload.
-            if (entry.slot.item.signal?.aborted) {
+            // The item may have been withdrawn, or the batch stopped, while
+            // this pin waited for a permit; pinning it would act for someone
+            // who stopped the upload.
+            if (entry.slot.item.signal?.aborted || options.signal?.aborted) {
               settle(entry.slot.index, {
                 acknowledgedObjectIds: [objectId],
                 committed: true,

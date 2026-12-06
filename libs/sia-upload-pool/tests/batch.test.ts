@@ -683,6 +683,39 @@ it("a file withdrawn while its pin waits for a permit is not pinned", async () =
   });
 });
 
+it("a batch stopped while its pins queue does not pin the rest", async () => {
+  const release = deferred();
+  let started = 0;
+  const abort = new AbortController();
+  const fake = makeSession({
+    pinGate: async () => {
+      started += 1;
+      await release.promise;
+    },
+  });
+  const writing = runUploadBatch(
+    ["a", "b", "c", "d", "e"].map((id) => item(id, 10)),
+    {
+      commits: 1,
+      session: fake.session,
+      signal: abort.signal,
+      slabDepth: 1,
+    },
+  );
+  for (let i = 0; i < 20 && started < 4; i += 1) await tick();
+  // The fifth pin is still waiting for a permit, so the batch abort lands
+  // before its request starts.
+  abort.abort();
+  release.resolve();
+  const settled = await writing;
+  expect(fake.state.pins).toHaveLength(4);
+  expect(settled[4]).toMatchObject({
+    committed: true,
+    error: "Upload cancelled before the object pin started",
+    ok: false,
+  });
+});
+
 it("releases the commit permit while a pin is in flight", async () => {
   const pinStarted = deferred();
   const releasePin = deferred();
