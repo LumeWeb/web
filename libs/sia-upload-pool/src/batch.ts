@@ -147,8 +147,11 @@ const CANCELLED: ItemOutcome = { cancelled: true, ok: false };
  * Uploads every item, one commit per group, and returns one outcome per item in
  * input order.
  *
- * Throws only for an argument that makes every outcome meaningless: a commit
- * count, buffer depth or group limit that is not a positive safe integer.
+ * Throws for an argument that makes every outcome meaningless: a commit count,
+ * buffer depth or group limit that is not a positive safe integer. A session
+ * that throws after a commit accepted bytes leaves that item's ids unknowable,
+ * so the batch releases everything it holds and rethrows rather than report a
+ * cancellation or a retryable failure for a write that may have landed.
  */
 export async function runUploadBatch<Object extends WriteObject>(
   items: readonly PooledItem[],
@@ -226,6 +229,13 @@ export async function runUploadBatch<Object extends WriteObject>(
 
   const planned = planUploadGroups(groupable, limits);
   const pool = createWritePool(() => commits);
+  // A pin is one indexd call and holds no slab buffer, so the permit that
+  // bounds commit memory must not bound it. Four in flight keeps a group's
+  // pins from queueing one behind another without turning a large group into
+  // an unbounded burst; every pin in the batch shares the bound.
+  const pinPool = createWritePool(() => 4);
+  const pinWork: Promise<void>[] = [];
+  const cleanupWork: (() => void)[] = [];
   // A shard callback is a function, and a port that proxies the SDK across a
   // worker boundary cannot carry one. The first refusal turns progress off for
   // the rest of the batch instead of failing every item.
@@ -336,6 +346,41 @@ export async function runUploadBatch<Object extends WriteObject>(
       if (open) handle?.cancel?.();
     };
     options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    let scheduled = false;
+    const release = (): void => {
+      open = false;
+      options.signal?.removeEventListener("abort", onAbort);
+      const broken: string[] = [];
+      for (const object of objects) {
+        try {
+          object.free?.();
+        } catch (error) {
+          broken.push(`${object.id()}: ${message(error)}`);
+        }
+      }
+      if (!consumed)
+        try {
+          handle?.free?.();
+        } catch (error) {
+          broken.push(message(error));
+        }
+      if (broken.length === 0) return;
+      const error = `Cleanup failed: ${broken.join(", ")}`;
+      for (const index of indexes) {
+        const outcome = results[index];
+        // A file that reported success now carries an object nobody released.
+        // Downgrading it to a committed failure keeps a leak from reading as
+        // a clean upload.
+        if (outcome?.ok)
+          results[index] = {
+            acknowledgedObjectIds: [outcome.objectId],
+            committed: true,
+            error,
+            ok: false,
+          };
+      }
+    };
 
     try {
       const reportShard = (shard: ShardReport): void => {
@@ -494,14 +539,19 @@ export async function runUploadBatch<Object extends WriteObject>(
         return;
       }
 
+      // Take the pins off the commit permit: the group's bytes are already
+      // staged, so the permit can go to the next commit while these settle.
+      // Each pin reports only its own item, so one refusal does not mark the
+      // group.
       for (const [position, entry] of accepted.entries()) {
         const object = finalized[position]!;
         const objectId = object.id();
-        // A file withdrawn before its pin started is committed but unpinned:
-        // pinning it would act for someone who already stopped the upload.
-        // Only a file whose bytes were added reaches here; one withdrawn
-        // before its own add was settled as cancelled in the add loop.
-        if (entry.slot.item.signal?.aborted) {
+        // A file withdrawn, or a batch stopped, before its pin started is
+        // committed but unpinned: pinning it would act for someone who already
+        // stopped the upload. Only a file whose bytes were added reaches here;
+        // one withdrawn before its own add was settled as cancelled in the add
+        // loop.
+        if (entry.slot.item.signal?.aborted || options.signal?.aborted) {
           settle(entry.slot.index, {
             acknowledgedObjectIds: [objectId],
             committed: true,
@@ -510,24 +560,42 @@ export async function runUploadBatch<Object extends WriteObject>(
           });
           continue;
         }
-        try {
-          if (entry.bytes !== undefined) {
-            object.updateMetadata(entry.bytes);
-            await options.session.updateObjectMetadata(object);
-          }
-          await options.session.pinObject(object);
-          settle(entry.slot.index, { objectId, ok: true });
-        } catch (error) {
-          // The object exists whatever the pin said, so this item is committed
-          // and must not be retried as though nothing was written.
-          settle(entry.slot.index, {
-            acknowledgedObjectIds: [objectId],
-            cause: error,
-            committed: true,
-            error: message(error),
-            ok: false,
-          });
-        }
+        scheduled = true;
+        pinWork.push(
+          pinPool(async () => {
+            // The item may have been withdrawn, or the batch stopped, while
+            // this pin waited for a permit; pinning it would act for someone
+            // who stopped the upload.
+            if (entry.slot.item.signal?.aborted || options.signal?.aborted) {
+              settle(entry.slot.index, {
+                acknowledgedObjectIds: [objectId],
+                committed: true,
+                error: "Upload cancelled before the object pin started",
+                ok: false,
+              });
+              return;
+            }
+            try {
+              if (entry.bytes !== undefined) {
+                object.updateMetadata(entry.bytes);
+                await options.session.updateObjectMetadata(object);
+              }
+              await options.session.pinObject(object);
+              settle(entry.slot.index, { objectId, ok: true });
+            } catch (error) {
+              // The object exists whatever the pin said, so this item is
+              // committed and must not be retried as though nothing was
+              // written.
+              settle(entry.slot.index, {
+                acknowledgedObjectIds: [objectId],
+                cause: error,
+                committed: true,
+                error: message(error),
+                ok: false,
+              });
+            }
+          }),
+        );
       }
     } catch (error) {
       const ids = objects.map((object) => object.id());
@@ -543,42 +611,21 @@ export async function runUploadBatch<Object extends WriteObject>(
       // items untouched by the destination, so retrying them is safe.
       for (const slot of live) fail(slot.index, error);
     } finally {
-      open = false;
-      options.signal?.removeEventListener("abort", onAbort);
-      const broken: string[] = [];
-      for (const object of objects) {
-        try {
-          object.free?.();
-        } catch (error) {
-          broken.push(`${object.id()}: ${message(error)}`);
-        }
-      }
-      if (!consumed)
-        try {
-          handle?.free?.();
-        } catch (error) {
-          broken.push(message(error));
-        }
-      if (broken.length > 0) {
-        const error = `Cleanup failed: ${broken.join(", ")}`;
-        for (const index of indexes) {
-          const outcome = results[index];
-          // A file that reported success now carries an object nobody released.
-          // Downgrading it to a committed failure keeps a leak from reading as
-          // a clean upload.
-          if (outcome?.ok)
-            results[index] = {
-              acknowledgedObjectIds: [outcome.objectId],
-              committed: true,
-              error,
-              ok: false,
-            };
-        }
-      }
+      // A group with pins in flight must not free the objects they are
+      // updating, so its cleanup waits for them.
+      if (scheduled) cleanupWork.push(release);
+      else release();
     }
   };
 
-  await Promise.all(planned.map((group) => pool(() => runGroup(group))));
+  const groups = planned.map((group) => pool(() => runGroup(group)));
+  const settled = await Promise.allSettled(groups);
+  // Every group has scheduled its pins by now, including one that rejected, so
+  // the objects those pins update stay alive until they return.
+  await Promise.allSettled(pinWork);
+  for (const cleanup of cleanupWork) cleanup();
+  const failed = settled.find((entry) => entry.status === "rejected");
+  if (failed?.status === "rejected") throw failed.reason;
   return results.map((outcome) => outcome ?? CANCELLED);
 }
 

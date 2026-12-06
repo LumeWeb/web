@@ -5,6 +5,7 @@
  * batch classifies those answers. They prove nothing about Sia: a native write,
  * a host transfer and a real pin are all outside what a double can show.
  */
+import { getEventListeners } from "node:events";
 import { expect, it } from "vitest";
 import {
   type PooledItem,
@@ -37,6 +38,7 @@ interface Behaviour {
   finalizeError?: Error;
   gate?: () => Promise<void>;
   objectBytes?: (bytes: number) => number;
+  objectIdError?: (calls: number) => Error | undefined;
   pinError?: (id: string) => Error | undefined;
   pinGate?: () => Promise<void>;
   refuseShardCallback?: boolean;
@@ -75,6 +77,8 @@ function makeSession(behaviour: Behaviour = {}) {
     finalizes: 0,
     freedHandles: 0,
     handles: 0,
+    idCalls: 0,
+    maxPinsInFlight: 0,
     maxRunning: 0,
     options: [] as {
       dataShards?: number;
@@ -83,6 +87,7 @@ function makeSession(behaviour: Behaviour = {}) {
       parityShards?: number;
     }[],
     pins: [] as string[],
+    pinsInFlight: 0,
     running: 0,
     shardOffers: 0,
   };
@@ -91,10 +96,22 @@ function makeSession(behaviour: Behaviour = {}) {
   const session = {
     async pinObject(object: WriteObject): Promise<void> {
       const id = object.id();
-      await behaviour.pinGate?.();
-      const error = behaviour.pinError?.(id);
-      if (error) throw error;
-      state.pins.push(id);
+      state.pinsInFlight++;
+      state.maxPinsInFlight = Math.max(
+        state.maxPinsInFlight,
+        state.pinsInFlight,
+      );
+      try {
+        await behaviour.pinGate?.();
+        // The batch must not free an object before its pin returns.
+        if ((object as FakeObject).freed > 0)
+          throw new Error("object freed before its pin returned");
+        const error = behaviour.pinError?.(id);
+        if (error) throw error;
+        state.pins.push(id);
+      } finally {
+        state.pinsInFlight--;
+      }
     },
     async updateObjectMetadata(): Promise<void> {
       await Promise.resolve();
@@ -149,7 +166,12 @@ function makeSession(behaviour: Behaviour = {}) {
                   throw new Error("object free failed");
               },
               freed: 0,
-              id: () => `obj-${state.handles}-${index}`,
+              id: () => {
+                state.idCalls++;
+                const error = behaviour.objectIdError?.(state.idCalls);
+                if (error) throw error;
+                return `obj-${state.handles}-${index}`;
+              },
               metadata: undefined,
               updateMetadata(metadata: Uint8Array): void {
                 object.metadata = metadata;
@@ -610,6 +632,143 @@ it("a failed pin commits one member and leaves the other uploaded", async () => 
   });
   expect(outcomes[1]).toEqual({ objectId: "obj-1-1", ok: true });
   expect(fake.state.pins).toEqual(["obj-1-1"]);
+});
+
+it("pins a commit's objects concurrently", async () => {
+  let started = 0;
+  const release = deferred();
+  // A serial loop would leave only one pin in flight and park the rest of this
+  // gate, so the timeout keeps the test from hanging instead of failing.
+  const failsafe = setTimeout(() => release.resolve(), 250);
+  const fake = makeSession({
+    pinGate: async () => {
+      started += 1;
+      if (started === 4) release.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    const outcomes = await runUploadBatch(
+      ["a", "b", "c", "d", "e", "f"].map((id) => item(id, 10)),
+      { commits: 1, session: fake.session, slabDepth: 1 },
+    );
+    expect(outcomes.every((outcome) => outcome.ok)).toBe(true);
+    // Six pins share one bound of four.
+    expect(fake.state.maxPinsInFlight).toBe(4);
+    expect(started).toBe(6);
+  } finally {
+    clearTimeout(failsafe);
+  }
+});
+
+it("a file withdrawn while its pin waits for a permit is not pinned", async () => {
+  const release = deferred();
+  let started = 0;
+  const abort = new AbortController();
+  const fake = makeSession({
+    pinGate: async () => {
+      started += 1;
+      await release.promise;
+    },
+  });
+  const writing = runUploadBatch(
+    ["a", "b", "c", "d"]
+      .map((id) => item(id, 10))
+      .concat(item("e", 10, { signal: abort.signal })),
+    { commits: 1, session: fake.session, slabDepth: 1 },
+  );
+  for (let i = 0; i < 20 && started < 4; i += 1) await tick();
+  // The fifth pin is still waiting for a permit, so the withdrawal lands
+  // before its request starts.
+  abort.abort();
+  release.resolve();
+  const settled = await writing;
+  expect(fake.state.pins).toHaveLength(4);
+  expect(settled[4]).toMatchObject({
+    committed: true,
+    error: "Upload cancelled before the object pin started",
+    ok: false,
+  });
+});
+
+it("a batch stopped while its pins queue does not pin the rest", async () => {
+  const release = deferred();
+  let started = 0;
+  const abort = new AbortController();
+  const fake = makeSession({
+    pinGate: async () => {
+      started += 1;
+      await release.promise;
+    },
+  });
+  const writing = runUploadBatch(
+    ["a", "b", "c", "d", "e"].map((id) => item(id, 10)),
+    {
+      commits: 1,
+      session: fake.session,
+      signal: abort.signal,
+      slabDepth: 1,
+    },
+  );
+  for (let i = 0; i < 20 && started < 4; i += 1) await tick();
+  // The fifth pin is still waiting for a permit, so the batch abort lands
+  // before its request starts.
+  abort.abort();
+  release.resolve();
+  const settled = await writing;
+  expect(fake.state.pins).toHaveLength(4);
+  expect(settled[4]).toMatchObject({
+    committed: true,
+    error: "Upload cancelled before the object pin started",
+    ok: false,
+  });
+});
+
+it("frees a group's finalized objects when the group rejects", async () => {
+  const abort = new AbortController();
+  const fake = makeSession({
+    // The lookup that throws comes after the first item queued its pin, which
+    // is the case that defers the group's cleanup, and it throws again in the
+    // catch that reads the ids, so the group rejects.
+    objectIdError: (calls) =>
+      calls >= 2 ? new Error("object id unavailable") : undefined,
+  });
+  await expect(
+    runUploadBatch([item("a", 10), item("b", 10)], {
+      commits: 1,
+      session: fake.session,
+      signal: abort.signal,
+      slabDepth: 1,
+    }),
+  ).rejects.toThrow("object id unavailable");
+  // A group that rejects still frees what it finalized and drops its abort
+  // listener, so the rejection does not leak either.
+  expect(fake.objects.map((object) => object.freed)).toEqual([1, 1]);
+  expect(getEventListeners(abort.signal, "abort")).toHaveLength(0);
+});
+
+it("releases the commit permit while a pin is in flight", async () => {
+  const pinStarted = deferred();
+  const releasePin = deferred();
+  const fake = makeSession({
+    pinGate: async () => {
+      pinStarted.resolve();
+      await releasePin.promise;
+    },
+  });
+  const writing = runUploadBatch([item("a", 10), item("b", 10)], {
+    commits: 1,
+    groups: ONE_PER_GROUP,
+    session: fake.session,
+    slabDepth: 1,
+  });
+  await pinStarted.promise;
+  // With one commit permit, the second group's add can only start because the
+  // first group's pin no longer holds it.
+  for (let i = 0; i < 10 && fake.state.adds < 2; i += 1) await tick();
+  expect(fake.state.adds).toBe(2);
+  releasePin.resolve();
+  expect((await writing).every((outcome) => outcome.ok)).toBe(true);
 });
 
 it("an abort during a pin is committed, not retryable", async () => {

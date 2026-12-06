@@ -64,6 +64,10 @@ const outcomes = await runUploadBatch(items, {
 });
 ```
 
+A commit's pins run after its finalize and no longer hold the commit permit, so
+the next commit fills while the previous one pins. A pin is one indexd call that
+holds no slab buffer; up to four run at once across the batch.
+
 An outcome is one of:
 
 - `{ ok: true, objectId }` after the pin was acknowledged.
