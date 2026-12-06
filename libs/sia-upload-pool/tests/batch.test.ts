@@ -724,7 +724,7 @@ it("a batch stopped while its pins queue does not pin the rest", async () => {
   });
 });
 
-it("frees the objects and handle of a group that rejects after scheduling pins", async () => {
+it("frees a group's finalized objects when the group rejects", async () => {
   const abort = new AbortController();
   const fake = makeSession({
     // The lookup that throws comes after the first item queued its pin, which
