@@ -40,7 +40,10 @@ function setup(
     upload: (...args: unknown[]) => Promise<unknown>;
     uploadPacked?: (options: UploadOptions) => unknown;
   },
-  options: { metadata?: SiaWriteOptions["metadata"] } = {},
+  options: {
+    activeSessionId?: () => string;
+    metadata?: SiaWriteOptions["metadata"];
+  } = {},
 ) {
   const packed = () => {
     const objects: unknown[] = [];
@@ -71,7 +74,9 @@ function setup(
   let packedOptions: { onShardUploaded?: UploadOptions["onShardUploaded"] } =
     {};
   const access = {
-    getSnapshot: () => ({ activeSessionId: "account-1" }),
+    getSnapshot: () => ({
+      activeSessionId: options.activeSessionId?.() ?? "account-1",
+    }),
     withSession: async <T>(
       work: (session: SiaSession) => Promise<T> | T,
     ): Promise<T> =>
@@ -229,6 +234,80 @@ describe("WASM-shaped upload boundary", () => {
     }
   });
 
+  test("a single upload reports an account change before its pin as uncertain", async () => {
+    let session = "account-1";
+    const { PinnedObject } = await import("@siafoundation/sia-storage/wasm");
+    const sdk = {
+      pinObject: vi.fn(async () => undefined),
+      upload: vi.fn(async () => new PinnedObject()),
+      uploadPacked: vi.fn(() => ({
+        add: async (stream: ReadableStream<Uint8Array>) =>
+          (await new Response(stream).arrayBuffer()).byteLength,
+        cancel: () => undefined,
+        finalize: async () => [new PinnedObject()],
+        free: () => undefined,
+        length: () => 5,
+      })),
+    };
+    const { access } = setup(sdk, { activeSessionId: () => session });
+    const file = new File(["hello"], "document.bin");
+    // The switch lands after the write started and before the pin accounted for
+    // it, so the object id is not something the caller can publish.
+    await expect(
+      uploadToSia(access, file, {
+        metadata: () => {
+          session = "account-2";
+          return Uint8Array.of(1);
+        },
+      }),
+    ).rejects.toBeInstanceOf(SiaUploadUncertainError);
+  });
+
+  test("a file pinned before an account change still succeeds", async () => {
+    let session = "account-1";
+    let handles = 0;
+    const { PinnedObject } = await import("@siafoundation/sia-storage/wasm");
+    const sdk = {
+      pinObject: vi.fn(async () => undefined),
+      upload: vi.fn(async () => new PinnedObject()),
+      uploadPacked: vi.fn(() => {
+        handles += 1;
+        // The account changes after the first commit settled and before the
+        // second one starts.
+        if (handles === 2) session = "account-2";
+        return {
+          add: async (stream: ReadableStream<Uint8Array>) => {
+            const bytes = (await new Response(stream).arrayBuffer()).byteLength;
+            return bytes;
+          },
+          cancel: () => undefined,
+          finalize: async () => [new PinnedObject()],
+          free: () => undefined,
+          length: () => 6,
+        };
+      }),
+    };
+    const { access } = setup(sdk, { activeSessionId: () => session });
+    const file = (name: string) =>
+      new File(["hello"], name, { type: "application/octet-stream" });
+    const outcomes = await uploadPackedBatch(
+      access,
+      ["document.bin", "second.bin"].map((name) => ({
+        file: file(name),
+        isCurrent: () => true,
+        signal: new AbortController().signal,
+      })),
+      { groupBytes: 1 },
+    );
+    // The first file pinned while the captured account was active, so it landed.
+    expect(outcomes[0]).toMatchObject({ result: { objectId: "object-1" } });
+    // The second settled after the switch, so its object has to be reconciled.
+    expect(outcomes[1]).toMatchObject({ landed: true });
+    expect("error" in outcomes[1]! && outcomes[1].error).toBeInstanceOf(
+      SiaUploadUncertainError,
+    );
+  });
+
   test("a skipped file does not hold back the packed transfer bar", async () => {
     encodedSize.mockImplementation((bytes) => bytes * 2);
     let notifyMetadataEntered!: () => void;
@@ -307,9 +386,9 @@ describe("WASM-shaped upload boundary", () => {
       // The double reports one 10-byte shard against a whole padded slab, so
       // the bar moves without reaching the end; a real SDK reports every shard.
       expect(progress.at(-1)).toBeGreaterThan(0);
-      // Metadata is applied after the commit, so the skipped file has already
-      // sent its bytes and does report the progress it made.
-      expect(skippedProgress.length).toBeGreaterThan(0);
+      // The pool reads metadata before a file's add, so the skipped file never
+      // sent a byte and must not borrow the bar from the file ahead of it.
+      expect(skippedProgress).toEqual([]);
       expect(sdk.pinObject).toHaveBeenCalledTimes(1);
     } finally {
       uppy.destroy();

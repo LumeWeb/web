@@ -148,6 +148,7 @@ async function withUpload(
       sessionId: string,
     ) => void;
     pool?: { groupBytes?: number };
+    subscribe?: boolean;
   } = {},
 ): Promise<void> {
   const actor = sia.mock.actor("uppy upload");
@@ -160,8 +161,19 @@ async function withUpload(
       publicKey: () => "ed25519:account-2",
     }),
   });
+  const listeners = new Set<() => void>();
   const access = {
     getSnapshot: () => ({ activeSessionId: sessionId }),
+    ...(options.subscribe
+      ? {
+          subscribe: (listener: () => void) => {
+            listeners.add(listener);
+            return () => {
+              listeners.delete(listener);
+            };
+          },
+        }
+      : {}),
     withSession: async <T>(work: (session: SiaSession) => Promise<T> | T) => {
       if (!sessionId) throw new Error("No account");
       return work(
@@ -196,9 +208,11 @@ async function withUpload(
       actor,
       replace: () => {
         sessionId = "account-2";
+        for (const listener of [...listeners]) listener();
       },
       restore: () => {
         sessionId = "account-1-reconnected";
+        for (const listener of [...listeners]) listener();
       },
       sdk,
       uppy,
@@ -672,6 +686,39 @@ siaTest(
       expect(uppy.getFile(queuedId)?.progress.uploadComplete).toBe(false);
       expect(errors.some(({ file }) => file === "second.txt")).toBe(false);
     });
+  },
+);
+
+siaTest(
+  "a session change reports the file it stopped instead of hiding the error",
+  async ({ sia }) => {
+    await withUpload(
+      sia,
+      async ({ actor, replace, uppy }) => {
+        const errors: Error[] = [];
+        uppy.on("upload-error", (_file, error) => errors.push(error));
+        const hold = sia.mock.mutationFaults.hold({
+          actor,
+          operation: "packed-add",
+          stage: "beforeCommit",
+        });
+        const writing = uppy.upload();
+        try {
+          await hold.started();
+          replace();
+        } finally {
+          hold.release();
+        }
+        const result = await writing;
+        expect(result?.failed).toHaveLength(1);
+        // The abort came from the account switch, so it is not a user cancel:
+        // the app has to hear why the file never uploaded.
+        expect(errors.map((error) => error.message)).toContain(
+          "The Sia account changed during this upload batch",
+        );
+      },
+      { subscribe: true },
+    );
   },
 );
 

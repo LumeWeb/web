@@ -37,8 +37,16 @@ export interface PackedBatchOptions {
 }
 
 export type PackedBatchOutcome =
-  | { readonly error: unknown; readonly result?: never }
-  | { readonly error?: never; readonly result: SiaUploadResult };
+  | {
+      readonly error: unknown;
+      /**
+       * The object exists, but its pin settled after the account changed. The
+       * caller must reconcile it, and an app that shows errors should not
+       * treat it like a write that failed.
+       */
+      readonly landed?: true;
+    }
+  | { readonly result: SiaUploadResult };
 
 /** One object a packed commit hands back for pinning. */
 
@@ -67,9 +75,16 @@ export async function uploadPackedBatch(
   if (admitted.length === 0) return files.map((_, index) => outcomes[index]!);
 
   const budget = writeBudget(readDeviceSignals(), { slabBytes: SLAB_BYTES });
+  // The pool reports a commit's shards to every item it still holds, including
+  // files it has not reached. A file only advances once its own bytes are being
+  // read, so track the ones it opened.
+  const started = new Set<string>();
   const items: PooledItem[] = admitted.map(({ entry, index }) => ({
     id: String(index),
-    open: () => entry.file.stream(),
+    open: () => {
+      started.add(String(index));
+      return entry.file.stream();
+    },
     signal: entry.signal,
     size: entry.file.size,
     ...(entry.metadata ? { metadata: () => entry.metadata!(entry.file) } : {}),
@@ -84,6 +99,7 @@ export async function uploadPackedBatch(
         ? group.encodedBytesUploaded / group.encodedBytesTotal
         : 0;
     for (const id of group.items) {
+      if (!started.has(id)) continue;
       const entry = files[Number(id)];
       if (!entry?.onProgress) continue;
       if (entry.signal.aborted || !entry.isCurrent()) continue;
@@ -126,6 +142,10 @@ export async function uploadPackedBatch(
       access.subscribe?.(() => {
         if (access.getSnapshot().activeSessionId !== sessionId) batch.abort();
       }) ?? (() => undefined);
+    // An item that settles while the captured account is still active landed
+    // under that account. One that settles later may have pinned after the
+    // switch, which is the case a caller has to reconcile rather than retry.
+    const settledInSession = new Set<number>();
     try {
       const results = await runUploadBatch(items, {
         commits: overrides.commits ?? budget.commits,
@@ -137,6 +157,10 @@ export async function uploadPackedBatch(
               },
             }
           : {}),
+        onItemSettled: (id) => {
+          if (access.getSnapshot().activeSessionId === sessionId)
+            settledInSession.add(Number(id));
+        },
         onProgress: reportGroup,
         session: sdk,
         signal: batch.signal,
@@ -144,7 +168,13 @@ export async function uploadPackedBatch(
       });
       for (const [position, outcome] of results.entries()) {
         const index = Number(items[position]!.id);
-        outcomes[index] = toOutcome(outcome);
+        outcomes[index] =
+          outcome.ok && !settledInSession.has(index)
+            ? {
+                error: new SiaUploadUncertainError(outcome.objectId),
+                landed: true,
+              }
+            : toOutcome(outcome);
       }
     } finally {
       unsubscribe();
