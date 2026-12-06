@@ -504,17 +504,15 @@ cleanup `free()` starts. `length` counts bytes added, `optimalDataSize` is
 object carries `free()` and `[Symbol.dispose]()` as well. These members release
 nothing native and report the simulated layout, not measurements.
 
-Three places stop short of the SDK, none of which a current consumer reads:
+A failed `add` keeps the bytes it read as padding in the current slab, counted
+in `length()`, `remaining()` and `slabs()`, and registers no object, as the SDK
+documents. `slabs()` is `ceil(bytes / optimalDataSize())`, so an upload that
+added nothing reports 0.
 
-- A failed `add` counts none of the bytes read before the error. The SDK keeps
-  them as padding in the current slab and counts them in `length()` and
-  `remaining()`.
-- `slabs()` rounds up, so an upload that added nothing reports 1. The SDK's
-  answer for that case is not covered by this mock.
-- The object handle has `id()`, `updateMetadata()`, `seal(key)` and `free()`.
-  It has no `createdAt()`, `encodedSize()`, `metadata()`, `size()`, `slabs()`,
-  `truncate()` or `updatedAt()`, and `seal` returns nothing where the SDK
-  returns a `SealedObject`.
+The object handle has `id()`, `updateMetadata()`, `seal(key)` and `free()`. It
+has no `createdAt()`, `encodedSize()`, `metadata()`, `size()`, `slabs()`,
+`truncate()` or `updatedAt()`, and `seal` returns nothing where the SDK returns
+a `SealedObject`.
 
 Each successful add produces one independently pinnable object, including a
 zero-byte input. No adds produces no objects. IDs use the run identity and

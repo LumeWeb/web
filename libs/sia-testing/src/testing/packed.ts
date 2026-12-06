@@ -313,7 +313,6 @@ export function createPackedSdk<P extends "browser" | "node">(
           ? BigInt(value)
           : value) as P extends "node" ? bigint : number;
       const reportShard = configuration.onShardUploaded;
-      let reportedBytes = 0;
       const reportShards = (length: number): void => {
         if (reportShard === undefined) return;
         // An empty add spawns no slab, so the SDK reports no shard for it.
@@ -321,8 +320,10 @@ export function createPackedSdk<P extends "browser" | "node">(
         const shardSize = shardBytes;
         // Slab indexes are absolute to the handle, so an add that stays inside
         // the current slab reports that slab again instead of opening a new one.
-        const firstSlab = Math.floor(reportedBytes / slabCapacity);
-        const lastSlab = Math.ceil((reportedBytes + length) / slabCapacity);
+        // The position comes from `bytes`, so padding a failed add left behind
+        // moves the next add's slab the way the SDK's padding does.
+        const firstSlab = Math.floor((bytes - length) / slabCapacity);
+        const lastSlab = Math.ceil(bytes / slabCapacity);
         for (let slab = firstSlab; slab < lastSlab; slab++) {
           for (
             let shardIndex = 0;
@@ -342,7 +343,6 @@ export function createPackedSdk<P extends "browser" | "node">(
             }
           }
         }
-        reportedBytes += length;
       };
       const reservation = backend.reserve();
       const cancelled = new AbortController();
@@ -406,30 +406,43 @@ export function createPackedSdk<P extends "browser" | "node">(
               failures.push(failure);
               errors.push(failure);
             };
-            const input = await backend.collect(
-              uploadSignal,
-              async (checkpoint) => {
-                if (reservation.admit) {
-                  const spool = await reservation.admit(
+            let read = 0;
+            let input: FinishedPayload | Uint8Array;
+            try {
+              input = await backend.collect(
+                uploadSignal,
+                async (checkpoint) => {
+                  const track = (length: number) => {
+                    read = length;
+                    return checkpoint(length);
+                  };
+                  if (reservation.admit) {
+                    const spool = await reservation.admit(
+                      options.maxBytes - bytes,
+                    );
+                    return collectPayload(
+                      () => stream,
+                      spool,
+                      uploadSignal,
+                      track,
+                      cleanup,
+                    );
+                  }
+                  return collectPackedSource(
+                    stream,
                     options.maxBytes - bytes,
-                  );
-                  return collectPayload(
-                    () => stream,
-                    spool,
                     uploadSignal,
-                    checkpoint,
                     cleanup,
+                    track,
                   );
-                }
-                return collectPackedSource(
-                  stream,
-                  options.maxBytes - bytes,
-                  uploadSignal,
-                  cleanup,
-                  checkpoint,
-                );
-              },
-            );
+                },
+              );
+            } catch (error) {
+              // The SDK keeps bytes read before a failure as padding in the
+              // current slab and counts them in length() and remaining().
+              bytes += read;
+              throw error;
+            }
             try {
               const added = await effect("packed-add", uploadSignal, () => {
                 inputs.push(input);
@@ -574,7 +587,7 @@ export function createPackedSdk<P extends "browser" | "node">(
           return packedNumber(slabCapacity - (bytes % slabCapacity));
         },
         slabs() {
-          return packedNumber(Math.max(1, Math.ceil(bytes / slabCapacity)));
+          return packedNumber(Math.ceil(bytes / slabCapacity));
         },
         [Symbol.dispose]() {
           this.free();

@@ -423,6 +423,49 @@ it("each successful add reports one synthetic shard per shard", async () => {
   }
 });
 
+it("a failed add's padding moves the next add into the next slab", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const sdk = mock.packedSdk({
+        access: run.ownerAccess,
+        as: mock.actor("padding writer"),
+        maxBytes: 5_000_000,
+        maxObjects: 2,
+        platform: "browser",
+      });
+      const reports: number[] = [];
+      const packed = sdk.uploadPacked({
+        dataShards: 1,
+        onShardUploaded: (shard) => reports.push(shard.slabIndex),
+        parityShards: 1,
+      });
+      let first = true;
+      const failing = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (first) {
+            first = false;
+            controller.enqueue(new Uint8Array(4_194_304));
+            return;
+          }
+          controller.error(new Error("reader failed"));
+        },
+      });
+      await expect(packed.add(failing)).rejects.toBeInstanceOf(Error);
+      // The failed add reports nothing but keeps what it read as padding.
+      expect(reports).toEqual([]);
+      expect(packed.slabs()).toBe(1);
+      await packed.add(source(1));
+      // Slab 0 is full from the padding, so this byte enters slab 1.
+      expect(reports).toEqual([1, 1]);
+      await packed.finalize();
+      await sdk.close();
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
 it("an empty add reports no shard and finalizes one object", async () => {
   const mock = createMockSia();
   try {
@@ -588,7 +631,7 @@ it("a packed handle exposes the SDK's counters and free", async () => {
       const packed = sdk.uploadPacked({ dataShards: 1, parityShards: 1 });
       expect(packed.optimalDataSize()).toBe(4_194_304);
       expect(packed.remaining()).toBe(4_194_304);
-      expect(packed.slabs()).toBe(1);
+      expect(packed.slabs()).toBe(0);
       expect(packed.length()).toBe(0);
       expect(await packed.add(source(1, 2, 3))).toBe(3);
       expect(packed.length()).toBe(3);
