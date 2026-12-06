@@ -16,9 +16,9 @@ const app = {
 
 // Building and delivering a listing whose body is tens of megabytes costs CPU
 // and socket time, so the waits that cover it allow for a loaded runner while
-// still failing on a hang. The waits that measure shutdown stay on the tight
-// default.
-const DRAIN_MS = 30_000;
+// still failing on a hang. This stays well under each test's timeout so the
+// labeled bound reports the slow wait instead of vitest aborting the test.
+const DRAIN_MS = 10_000;
 
 async function bounded<T>(
   pending: Promise<T>,
@@ -204,7 +204,7 @@ it.each(["POST", "OPTIONS"])(
 
 it(
   "listener close leaves a late-completing registration unconsumed while preserving an earlier reply",
-  { timeout: 30_000 },
+  { timeout: 60_000 },
   async () => {
     const mock = createMockSia();
     const server = await startMockServer(mock);
@@ -333,7 +333,7 @@ it(
 
 it.each(["partial", "upload-method"])(
   "listener reclaims a reused connection's %s body but waits for an unread reply to drain",
-  { timeout: 30_000 },
+  { timeout: 60_000 },
   async (mode) => {
     const mock = createMockSia();
     const server = await startMockServer(mock);
