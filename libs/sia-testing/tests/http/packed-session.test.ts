@@ -253,6 +253,50 @@ it("denies packed operations to connections that are not the owner", async () =>
   }
 });
 
+it("a connection raises the shard callbacks the upload reported", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const actor = mock.actor("shard observer");
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: actor,
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      const shards: { shardIndex: number; slabIndex: number }[] = [];
+      try {
+        const upload = sdk.uploadPacked({
+          dataShards: 1,
+          onShardUploaded: (shard) =>
+            shards.push({
+              shardIndex: shard.shardIndex,
+              slabIndex: shard.slabIndex,
+            }),
+          parityShards: 1,
+        });
+        await upload.add(source([1, 2, 3]));
+        // One data shard and one parity shard, both from the same slab.
+        expect(shards).toEqual([
+          { shardIndex: 0, slabIndex: 0 },
+          { shardIndex: 1, slabIndex: 0 },
+        ]);
+        await upload.add(source([4]));
+        expect(shards).toHaveLength(4);
+        // Still inside slab 0, so the add repeats that slab's shards.
+        expect(shards[2]).toEqual({ shardIndex: 0, slabIndex: 0 });
+      } finally {
+        await sdk.close();
+        await server.close();
+      }
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
 it("freeing a failed connection upload reports cleanup instead of an unhandled rejection", async () => {
   const unhandled: unknown[] = [];
   const record = (error: unknown) => unhandled.push(error);

@@ -493,8 +493,10 @@ WASM binding does not propagate the throw. Nothing here simulates a host
 transfer, transfer timing, a host retry or a native slab: a shard repeats when
 a later add spans its slab again, so deduplication by `slabIndex:shardIndex` is
 exercised, but a retry that re-reports an uploaded shard is not. The
-connection-backed packed session in `packed-client.ts` rejects `onShardUploaded`,
-because a callback cannot cross a connection.
+connection-backed packed session carries the same callback: a function cannot
+cross the connection, so the server keeps each upload's reports and returns
+them with the add that produced them, and the client raises the callback as the
+reply is read.
 
 The handle also mirrors the rest of SDK 0.2.0's `PackedUpload`: `free()`,
 `length()`, `optimalDataSize()`, `remaining()`, `slabs()` and
