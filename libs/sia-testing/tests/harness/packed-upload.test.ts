@@ -483,7 +483,7 @@ it("a packed handle exposes the SDK's counters and free", async () => {
       const packed = sdk.uploadPacked({ dataShards: 1, parityShards: 1 });
       expect(packed.optimalDataSize()).toBe(4_194_304);
       expect(packed.remaining()).toBe(4_194_304);
-      expect(packed.slabs()).toBe(1);
+      expect(packed.slabs()).toBe(0);
       expect(packed.length()).toBe(0);
       expect(await packed.add(source(1, 2, 3))).toBe(3);
       expect(packed.length()).toBe(3);

@@ -290,15 +290,27 @@ export function createMockPackedSdk<P extends "browser" | "node">(
         add(stream) {
           return run(async (signal) => {
             const uploadId = await uploadAdmitted();
-            const bytes = await collectPackedSource(
-              stream,
-              options.maxBytes - sent,
-              signal,
-              (error) => {
-                failures.push(error);
-                errors.push(error);
-              },
-            );
+            let read = 0;
+            let bytes: Uint8Array;
+            try {
+              bytes = await collectPackedSource(
+                stream,
+                options.maxBytes - sent,
+                signal,
+                (error) => {
+                  failures.push(error);
+                  errors.push(error);
+                },
+                (length) => {
+                  read = length;
+                },
+              );
+            } catch (error) {
+              // The SDK keeps bytes read before a failure as padding in the
+              // current slab and counts them in length() and remaining().
+              sent += read;
+              throw error;
+            }
             const session = await admitted();
             const response = await send(
               "packed-add",
@@ -396,7 +408,7 @@ export function createMockPackedSdk<P extends "browser" | "node">(
           return packedNumber(slabCapacity - (sent % slabCapacity));
         },
         slabs() {
-          return packedNumber(Math.max(1, Math.ceil(sent / slabCapacity)));
+          return packedNumber(Math.ceil(sent / slabCapacity));
         },
         [Symbol.dispose]() {
           void this.dispose();
