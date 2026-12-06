@@ -354,7 +354,12 @@ export function createMockPackedSdk<P extends "browser" | "node">(
             for (const shard of readShards(
               (value as Record<string, unknown>).shards,
             ))
-              configuration.onShardUploaded?.(shard);
+              try {
+                configuration.onShardUploaded?.(shard);
+              } catch {
+                // A throwing listener must not fail the add or drop later
+                // shards, matching the direct session.
+              }
             return (
               options.platform === "node" ? BigInt(bytes.length) : bytes.length
             ) as P extends "node" ? bigint : number;

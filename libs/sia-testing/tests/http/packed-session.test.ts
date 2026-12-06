@@ -297,6 +297,42 @@ it("a connection raises the shard callbacks the upload reported", async () => {
   }
 });
 
+it("a throwing shard listener neither fails the add nor drops shards", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const actor = mock.actor("shard thrower");
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: actor,
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      let raised = 0;
+      try {
+        const upload = sdk.uploadPacked({
+          dataShards: 1,
+          onShardUploaded: () => {
+            raised += 1;
+            throw new Error("listener failed");
+          },
+          parityShards: 1,
+        });
+        await expect(upload.add(source([1, 2, 3]))).resolves.toBe(3);
+        expect(raised).toBe(2);
+        await expect(upload.finalize()).resolves.toHaveLength(1);
+      } finally {
+        await sdk.close();
+        await server.close();
+      }
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
 it("a connection callback sees the add it reports counted", async () => {
   const mock = createMockSia();
   try {
