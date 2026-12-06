@@ -509,10 +509,19 @@ in `length()`, `remaining()` and `slabs()`, and registers no object, as the SDK
 documents. `slabs()` is `ceil(bytes / optimalDataSize())`, so an upload that
 added nothing reports 0.
 
-The object handle has `id()`, `updateMetadata()`, `seal(key)` and `free()`. It
-has no `createdAt()`, `encodedSize()`, `metadata()`, `size()`, `slabs()`,
-`truncate()` or `updatedAt()`, and `seal` returns nothing where the SDK returns
-a `SealedObject`.
+The finalized object handle carries the SDK's reads and writes: `id()`,
+`size()`, `metadata()`, `createdAt()`, `updatedAt()`, `encodedSize()`,
+`slabs()`, `updateMetadata()`, `seal(key)` and `free()`. `size` and the
+timestamps come from the staged object, `encodedSize` is
+`slabs × (dataShards + parityShards) × 4 MiB`, and each slab covers
+`dataShards × 4 MiB` of the object with `offset`, `length`, `minShards` and
+`version`; its `sectors` are empty because the mock has no hosts. The
+connection-backed session carries the same summary in its finalize reply, so
+both surfaces answer these reads from the same values.
+
+`seal(key)` still only validates ownership and returns nothing, and there is no
+`truncate()` or static `open()`: the mock does not seal objects and does not
+keep the payload bytes a truncate would rewrite.
 
 Each successful add produces one independently pinnable object, including a
 zero-byte input. No adds produces no objects. IDs use the run identity and

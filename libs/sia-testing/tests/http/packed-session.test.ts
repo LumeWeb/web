@@ -101,6 +101,14 @@ it("a connection answers the same reads, deletes and finalize results as direct 
         await wiredUpload.add(source([4, 5]));
         const [directObject] = await directUpload.finalize();
         const [wiredObject] = await wiredUpload.finalize();
+        // The finalize reply carries the object summary, not just its id.
+        expect(wiredObject!.size()).toBe(2);
+        expect(wiredObject!.metadata()).toEqual(new Uint8Array());
+        expect(wiredObject!.createdAt()).toBeInstanceOf(Date);
+        expect(wiredObject!.updatedAt()).toBeInstanceOf(Date);
+        // No options means the SDK defaults: 10 data shards, 20 parity.
+        expect(wiredObject!.encodedSize()).toBe(30 * 4_194_304);
+        expect(wiredObject!.slabs()).toHaveLength(1);
         // An unpinned packed write stays out of reads on both surfaces.
         await expect(wired.object(wiredObject!.id())).rejects.toMatchObject({
           code: "not-found",
