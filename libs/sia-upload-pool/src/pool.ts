@@ -18,7 +18,14 @@ export function createWritePool(
   let running = 0;
   const waiting: (() => void)[] = [];
   return async function permit<T>(work: () => Promise<T>): Promise<T> {
-    const permits = Math.max(1, Math.floor(limit()));
+    const raw = limit();
+    // `running < NaN` is false for every caller, so a bad limit would park the
+    // first permit forever instead of failing the call that supplied it.
+    if (!Number.isFinite(raw))
+      throw new Error(
+        `A write pool limit must be a finite number, got ${String(raw)}`,
+      );
+    const permits = Math.max(1, Math.floor(raw));
     // The permit is taken before the wait: a caller that arrives while a waiter
     // is still resuming finds the permit held rather than free, so it waits its
     // turn.

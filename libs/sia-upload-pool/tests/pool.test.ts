@@ -10,6 +10,16 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
+it("refuses a limit that is not a finite number", async () => {
+  const permit = createWritePool(() => Number.NaN);
+  await expect(permit(() => Promise.resolve(1))).rejects.toThrow(
+    /finite number/,
+  );
+  await expect(
+    createWritePool(() => Number.POSITIVE_INFINITY)(() => Promise.resolve(1)),
+  ).rejects.toThrow(/finite number/);
+});
+
 it("runs no more work at once than the limit allows", async () => {
   const permit = createWritePool(() => 2);
   let running = 0;
