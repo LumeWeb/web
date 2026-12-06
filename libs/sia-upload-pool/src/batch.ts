@@ -372,6 +372,13 @@ export async function runUploadBatch<Object extends WriteObject>(
           settle(slot.index, CANCELLED);
           continue;
         }
+        // A file withdrawn while an earlier item was uploading must not be
+        // read into the commit: nothing of it was written, so it stays
+        // cancelled rather than committed without a pin.
+        if (slot.item.signal?.aborted) {
+          settle(slot.index, CANCELLED);
+          continue;
+        }
         const { item } = slot;
         try {
           checkSourceSize(item.id, item.size);

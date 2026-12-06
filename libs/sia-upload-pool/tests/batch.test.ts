@@ -627,6 +627,38 @@ it("a cleanup throw turns an upload into a committed failure", async () => {
   });
 });
 
+it("an item withdrawn mid-group keeps its bytes out of the commit", async () => {
+  const fake = makeSession();
+  const abort = new AbortController();
+  const session = {
+    ...fake.session,
+    uploadPacked: (
+      options: {
+        onShardUploaded?: (shard: ShardReport) => void;
+      } = {},
+    ) => {
+      const handle = fake.session.uploadPacked(options);
+      return {
+        ...handle,
+        async add(stream: ReadableStream<Uint8Array>): Promise<number> {
+          const bytes = await handle.add(stream);
+          // The withdrawal lands after `live` was computed but before the
+          // second item's add, which is the window the loop must re-check.
+          abort.abort();
+          return bytes;
+        },
+      };
+    },
+  };
+  const outcomes = await runUploadBatch(
+    [item("a", 10), item("b", 20, { signal: abort.signal })],
+    { commits: 1, session, slabDepth: 1 },
+  );
+  expect(outcomes[0]).toMatchObject({ ok: true });
+  expect(outcomes[1]).toEqual({ cancelled: true, ok: false });
+  expect(fake.state.adds).toBe(1);
+});
+
 it("an aborted item is never added and reads as cancelled", async () => {
   const fake = makeSession();
   const abort = new AbortController();
