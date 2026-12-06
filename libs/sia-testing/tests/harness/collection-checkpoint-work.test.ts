@@ -175,7 +175,9 @@ it.each(["upload", "packed-add"] as const)(
         const sdk = mock.packedSdk({
           access: run.ownerAccess,
           as: actor,
-          maxBytes: 8,
+          // A failed add keeps the bytes it read as padding, so the allowance
+          // below covers both the refused source and the one after it.
+          maxBytes: 16,
           maxObjects: 3,
           platform: "browser",
         });

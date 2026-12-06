@@ -11,8 +11,10 @@ import {
   PackedFinalizeError,
   type PackedObject,
   packedObjectHandles,
+  type PackedObjectState,
   type PackedOptions,
   type PackedSdk,
+  type PackedShardProgress,
   type PackedUpload,
 } from "./packed.js";
 import type {
@@ -30,16 +32,20 @@ export interface MockPackedSdkOptions<P extends "browser" | "node"> {
   readonly platform: P;
 }
 
+interface ObjectSummary {
+  readonly createdAt: Date;
+  readonly id: string;
+  readonly metadata: Uint8Array;
+  readonly size: number;
+  readonly updatedAt: Date;
+}
 export function createMockPackedSdk<P extends "browser" | "node">(
   connection: MockConnection,
   credential: MockCredential,
   options: MockPackedSdkOptions<P>,
 ): PackedSdk<P> {
   const { lifetime, send } = createMockCalls(connection, credential);
-  const objects = new WeakMap<
-    PackedObject,
-    { id: string; metadata: Uint8Array }
-  >();
+  const objects = new WeakMap<PackedObject, PackedObjectState>();
   const uploads = new Set<PackedUpload<P>>();
   const pending = new Set<Promise<unknown>>();
   const errors: unknown[] = [];
@@ -213,8 +219,15 @@ export function createMockPackedSdk<P extends "browser" | "node">(
       if (
         Object.keys(configuration).some(
           (k) =>
-            !["dataShards", "maxBufferedSlabs", "parityShards"].includes(k),
+            ![
+              "dataShards",
+              "maxBufferedSlabs",
+              "onShardUploaded",
+              "parityShards",
+            ].includes(k),
         ) ||
+        (configuration.onShardUploaded !== undefined &&
+          typeof configuration.onShardUploaded !== "function") ||
         [
           configuration.dataShards,
           configuration.parityShards,
@@ -222,16 +235,29 @@ export function createMockPackedSdk<P extends "browser" | "node">(
         ].some((n) => n !== undefined && (!Number.isSafeInteger(n) || n < 1))
       )
         throw fail("invalid-input", "Unsupported packed configuration");
+      const dataShards = configuration.dataShards ?? 10;
+      const parityShards = configuration.parityShards ?? 20;
+      // UploadOptions::validate caps the total at 256 shards, so the two
+      // surfaces refuse the same geometry at the same moment.
+      if (dataShards + parityShards > 256)
+        throw fail("invalid-input", "Unsupported packed configuration");
       const cancelled = new AbortController();
       const uploadSignal = () =>
         AbortSignal.any([lifetime.signal, cancelled.signal]);
       const failures: unknown[] = [];
+      const shardBytes = 4_194_304;
+      const slabCapacity = dataShards * shardBytes;
+      const packedNumber = (value: number) =>
+        (options.platform === "node"
+          ? BigInt(value)
+          : value) as P extends "node" ? bigint : number;
       let admittedUpload: Promise<string> | undefined;
       let busy = false;
       let ended = false;
       let sent = 0;
       let current: Promise<unknown> | undefined;
       let disposal: Promise<void> | undefined;
+      let freed = false;
       function available() {
         authorize();
         uploadSignal().throwIfAborted();
@@ -266,7 +292,10 @@ export function createMockPackedSdk<P extends "browser" | "node">(
             "packed-upload",
             { session: await admitted() },
             {
-              body: JSON.stringify({ options: configuration }),
+              body: JSON.stringify({
+                options: configuration,
+                progress: configuration.onShardUploaded !== undefined,
+              }),
               signal: uploadSignal(),
             },
           );
@@ -283,15 +312,27 @@ export function createMockPackedSdk<P extends "browser" | "node">(
         add(stream) {
           return run(async (signal) => {
             const uploadId = await uploadAdmitted();
-            const bytes = await collectPackedSource(
-              stream,
-              options.maxBytes - sent,
-              signal,
-              (error) => {
-                failures.push(error);
-                errors.push(error);
-              },
-            );
+            let read = 0;
+            let bytes: Uint8Array;
+            try {
+              bytes = await collectPackedSource(
+                stream,
+                options.maxBytes - sent,
+                signal,
+                (error) => {
+                  failures.push(error);
+                  errors.push(error);
+                },
+                (length) => {
+                  read = length;
+                },
+              );
+            } catch (error) {
+              // The SDK keeps bytes read before a failure as padding in the
+              // current slab and counts them in length() and remaining().
+              sent += read;
+              throw error;
+            }
             const session = await admitted();
             const response = await send(
               "packed-add",
@@ -307,7 +348,18 @@ export function createMockPackedSdk<P extends "browser" | "node">(
               value.bytes !== bytes.length
             )
               return unresolvable();
+            // Count the add before reporting, so a listener reading length()
+            // or slabs() sees the bytes whose shards it was handed.
             sent += bytes.length;
+            for (const shard of readShards(
+              (value as Record<string, unknown>).shards,
+            ))
+              try {
+                configuration.onShardUploaded?.(shard);
+              } catch {
+                // A throwing listener must not fail the add or drop later
+                // shards, matching the direct session.
+              }
             return (
               options.platform === "node" ? BigInt(bytes.length) : bytes.length
             ) as P extends "node" ? bigint : number;
@@ -332,7 +384,9 @@ export function createMockPackedSdk<P extends "browser" | "node">(
                   { session: await admitted() },
                   {
                     body: JSON.stringify({ upload: uploadId }),
-                    signal: uploadSignal(),
+                    // The upload's own signal is already aborted here, so the
+                    // cancel would reject with the abort it just caused.
+                    signal: lifetime.signal,
                   },
                 );
               } catch (error) {
@@ -361,7 +415,13 @@ export function createMockPackedSdk<P extends "browser" | "node">(
             if (response.status === 409 && partial(value))
               throw new PackedFinalizeError(
                 domainError("packed-finalize", value),
-                value.objects.map(handle),
+                value.objects.map((entry) =>
+                  handle({
+                    ...readObjectSummary(entry),
+                    dataShards,
+                    parityShards,
+                  }),
+                ),
               );
             if (!response.ok)
               throw replyError(response, "packed-finalize", value);
@@ -369,12 +429,44 @@ export function createMockPackedSdk<P extends "browser" | "node">(
               !value ||
               typeof value !== "object" ||
               !("objects" in value) ||
-              !Array.isArray(value.objects) ||
-              !value.objects.every(isIdentifier)
+              !Array.isArray(value.objects)
             )
               return unresolvable();
-            return value.objects.map(handle);
+            return value.objects.map((entry) =>
+              handle({ ...readObjectSummary(entry), dataShards, parityShards }),
+            );
           });
+        },
+        free() {
+          if (freed) return;
+          freed = true;
+          ended = true;
+          // Dispose waits for the add in flight and records each cleanup
+          // failure, so a failing free cannot become an unobserved rejection.
+          // Only a failure dispose did not record (a bug in cleanup itself)
+          // needs adding here, and the wrapper is flattened so close() reports
+          // the causes once instead of nesting them.
+          void this.dispose().catch((error) => {
+            const causes =
+              error instanceof AggregateError ? error.errors : [error];
+            for (const cause of causes)
+              if (!errors.includes(cause)) errors.push(cause);
+          });
+        },
+        length() {
+          return packedNumber(sent);
+        },
+        optimalDataSize() {
+          return packedNumber(slabCapacity);
+        },
+        remaining() {
+          return packedNumber(slabCapacity - (sent % slabCapacity));
+        },
+        slabs() {
+          return packedNumber(Math.ceil(sent / slabCapacity));
+        },
+        [Symbol.dispose]() {
+          this.free();
         },
       };
       uploads.add(upload);
@@ -389,13 +481,12 @@ function fail(code: string, message: string) {
 function isIdentifier(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 }
-function partial(value: unknown): value is { objects: string[] } {
+function partial(value: unknown): value is { objects: unknown[] } {
   return (
     !!value &&
     typeof value === "object" &&
     "objects" in value &&
-    Array.isArray(value.objects) &&
-    value.objects.every(isIdentifier)
+    Array.isArray(value.objects)
   );
 }
 function readAccount(value: unknown): MockAccount {
@@ -486,6 +577,55 @@ function readMetadata(value: unknown): Uint8Array {
   )
     return unresolvable();
   return Uint8Array.from(value as number[]);
+}
+function readObjectSummary(value: unknown): ObjectSummary {
+  if (!value || typeof value !== "object") return unresolvable();
+  const record = value as Record<string, unknown>;
+  const createdAt = new Date(String(record.createdAt));
+  const updatedAt = new Date(String(record.updatedAt));
+  if (
+    !isIdentifier(record.id) ||
+    typeof record.size !== "number" ||
+    !Number.isSafeInteger(record.size) ||
+    record.size < 0 ||
+    !Array.isArray(record.metadata) ||
+    !record.metadata.every(
+      (byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255,
+    ) ||
+    Number.isNaN(createdAt.getTime()) ||
+    Number.isNaN(updatedAt.getTime())
+  )
+    return unresolvable();
+  return {
+    createdAt,
+    id: record.id,
+    metadata: Uint8Array.from(record.metadata as number[]),
+    size: record.size,
+    updatedAt,
+  };
+}
+
+function readShards(value: unknown): PackedShardProgress[] {
+  if (!Array.isArray(value)) return unresolvable();
+  return value.map((entry) => {
+    if (!entry || typeof entry !== "object") return unresolvable();
+    const shard = entry as Record<string, unknown>;
+    if (
+      typeof shard.elapsedMs !== "number" ||
+      typeof shard.hostKey !== "string" ||
+      typeof shard.shardIndex !== "number" ||
+      typeof shard.shardSize !== "number" ||
+      typeof shard.slabIndex !== "number"
+    )
+      return unresolvable();
+    return {
+      elapsedMs: shard.elapsedMs,
+      hostKey: shard.hostKey,
+      shardIndex: shard.shardIndex,
+      shardSize: shard.shardSize,
+      slabIndex: shard.slabIndex,
+    };
+  });
 }
 function readSummary(value: unknown): MockObjectSummary {
   if (!value || typeof value !== "object") return unresolvable();

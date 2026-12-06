@@ -47,15 +47,40 @@ export interface PackedBackend {
   track<T>(work: () => Promise<T>): Promise<T>;
 }
 export interface PackedObject {
+  [Symbol.dispose](): void;
+  createdAt(): Date;
+  encodedSize(): number;
+  free(): void;
   id(): string;
+  metadata(): Uint8Array;
   readonly [packedOwnership]: "packed-object";
   /** Validates ownership only; no sealed record or cryptographic proof is produced. */
   seal(key: PackedAppKey): void;
+  size(): number;
+  slabs(): PackedSlab[];
+  updatedAt(): Date;
   updateMetadata(metadata: Uint8Array): void;
 }
+
+/**
+ * What a packed object reports. `dataShards` and `parityShards` are the
+ * geometry the object was written with; the mock derives slabs and encoded
+ * size from them instead of storing a native layout.
+ */
+export interface PackedObjectState {
+  readonly createdAt: Date;
+  readonly dataShards: number;
+  readonly id: string;
+  metadata: Uint8Array;
+  readonly parityShards: number;
+  readonly size: number;
+  readonly updatedAt: Date;
+}
+
 export interface PackedOptions {
   readonly dataShards?: number;
   readonly maxBufferedSlabs?: number;
+  readonly onShardUploaded?: (progress: PackedShardProgress) => void;
   readonly parityShards?: number;
 }
 export interface PackedSdk<P extends "browser" | "node"> {
@@ -79,13 +104,38 @@ export interface PackedSdkOptions<P extends "browser" | "node"> {
   readonly maxObjects: number;
   readonly platform: P;
 }
+/** One synthetic shard completion; no host transferred anything to produce it. */
+export interface PackedShardProgress {
+  readonly elapsedMs: number;
+  readonly hostKey: string;
+  readonly shardIndex: number;
+  readonly shardSize: number;
+  readonly slabIndex: number;
+}
+/** One slab of an object, shaped like the SDK's `Slab` without host sectors. */
+export interface PackedSlab {
+  encryptionKey: string;
+  length: number;
+  minShards: number;
+  offset: number;
+  sectors: { hostKey: string; root: string }[];
+  version: number;
+}
+
 export interface PackedUpload<P extends "browser" | "node"> {
+  [Symbol.dispose](): void;
   add(
     stream: ReadableStream<Uint8Array>,
   ): Promise<P extends "node" ? bigint : number>;
   cancel(): void;
+  /** Mock-only: awaits the cleanup `free` starts. The real handle has no promise. */
   dispose(): Promise<void>;
   finalize(): Promise<PackedObject[]>;
+  free(): void;
+  length(): P extends "node" ? bigint : number;
+  optimalDataSize(): P extends "node" ? bigint : number;
+  remaining(): P extends "node" ? bigint : number;
+  slabs(): P extends "node" ? bigint : number;
 }
 interface Reservation {
   admit?(limit: number): Promise<PayloadSpool>;
@@ -120,10 +170,7 @@ export function createPackedSdk<P extends "browser" | "node">(
       publicKey: { value: () => backend.publicKey() },
     }),
   ) as PackedAppKey;
-  const objects = new WeakMap<
-    PackedObject,
-    { id: string; metadata: Uint8Array }
-  >();
+  const objects = new WeakMap<PackedObject, PackedObjectState>();
   const uploads = new Set<PackedUpload<P>>();
   const pending = new Set<Promise<unknown>>();
   const errors: unknown[] = [];
@@ -264,8 +311,15 @@ export function createPackedSdk<P extends "browser" | "node">(
       if (
         Object.keys(configuration).some(
           (k) =>
-            !["dataShards", "maxBufferedSlabs", "parityShards"].includes(k),
+            ![
+              "dataShards",
+              "maxBufferedSlabs",
+              "onShardUploaded",
+              "parityShards",
+            ].includes(k),
         ) ||
+        (configuration.onShardUploaded !== undefined &&
+          typeof configuration.onShardUploaded !== "function") ||
         [
           configuration.dataShards,
           configuration.parityShards,
@@ -273,6 +327,52 @@ export function createPackedSdk<P extends "browser" | "node">(
         ].some((n) => n !== undefined && (!Number.isSafeInteger(n) || n < 1))
       )
         throw fail("invalid-input", "Unsupported packed configuration");
+      // A packed upload reports the shards its adds encode to. The mock stages
+      // whole objects, so the figures are the SDK's defaults, not measurements.
+      const dataShards = configuration.dataShards ?? 10;
+      const parityShards = configuration.parityShards ?? 20;
+      // UploadOptions::validate (sia_storage_wasm/v0.8.5) caps the total at
+      // MAX_TOTAL_SHARDS = 256.
+      if (dataShards + parityShards > 256)
+        throw fail("invalid-input", "Unsupported packed configuration");
+      const shardBytes = 4_194_304;
+      const slabCapacity = dataShards * shardBytes;
+      const packedNumber = (value: number) =>
+        (options.platform === "node"
+          ? BigInt(value)
+          : value) as P extends "node" ? bigint : number;
+      const reportShard = configuration.onShardUploaded;
+      const reportShards = (length: number): void => {
+        if (reportShard === undefined) return;
+        // An empty add spawns no slab, so the SDK reports no shard for it.
+        if (length === 0) return;
+        const shardSize = shardBytes;
+        // Slab indexes are absolute to the handle, so an add that stays inside
+        // the current slab reports that slab again instead of opening a new one.
+        // The position comes from `bytes`, so padding a failed add left behind
+        // moves the next add's slab the way the SDK's padding does.
+        const firstSlab = Math.floor((bytes - length) / slabCapacity);
+        const lastSlab = Math.ceil(bytes / slabCapacity);
+        for (let slab = firstSlab; slab < lastSlab; slab++) {
+          for (
+            let shardIndex = 0;
+            shardIndex < dataShards + parityShards;
+            shardIndex++
+          ) {
+            try {
+              reportShard({
+                elapsedMs: 0,
+                hostKey: `ed25519:${shardIndex.toString(16).padStart(64, "0")}`,
+                shardIndex,
+                shardSize,
+                slabIndex: slab,
+              });
+            } catch {
+              // The WASM binding does not propagate a JavaScript callback's throw.
+            }
+          }
+        }
+      };
       const reservation = backend.reserve();
       const cancelled = new AbortController();
       const uploadSignal = AbortSignal.any([signal, cancelled.signal]);
@@ -281,6 +381,7 @@ export function createPackedSdk<P extends "browser" | "node">(
       let bytes = 0;
       let busy = false;
       let ended = false;
+      let freed = false;
       let current: Promise<unknown> | undefined;
       let disposal: Promise<void> | undefined;
       function available() {
@@ -334,32 +435,45 @@ export function createPackedSdk<P extends "browser" | "node">(
               failures.push(failure);
               errors.push(failure);
             };
-            const input = await backend.collect(
-              uploadSignal,
-              async (checkpoint) => {
-                if (reservation.admit) {
-                  const spool = await reservation.admit(
-                    options.maxBytes - bytes,
-                  );
-                  return collectPayload(
-                    () => stream,
-                    spool,
-                    uploadSignal,
-                    checkpoint,
-                    cleanup,
-                  );
-                }
-                return collectPackedSource(
-                  stream,
-                  options.maxBytes - bytes,
-                  uploadSignal,
-                  cleanup,
-                  checkpoint,
-                );
-              },
-            );
+            let read = 0;
+            let input: FinishedPayload | Uint8Array;
             try {
-              return await effect("packed-add", uploadSignal, () => {
+              input = await backend.collect(
+                uploadSignal,
+                async (checkpoint) => {
+                  const track = (length: number) => {
+                    read = length;
+                    return checkpoint(length);
+                  };
+                  if (reservation.admit) {
+                    const spool = await reservation.admit(
+                      options.maxBytes - bytes,
+                    );
+                    return collectPayload(
+                      () => stream,
+                      spool,
+                      uploadSignal,
+                      track,
+                      cleanup,
+                    );
+                  }
+                  return collectPackedSource(
+                    stream,
+                    options.maxBytes - bytes,
+                    uploadSignal,
+                    cleanup,
+                    track,
+                  );
+                },
+              );
+            } catch (error) {
+              // The SDK keeps bytes read before a failure as padding in the
+              // current slab and counts them in length() and remaining().
+              bytes += read;
+              throw error;
+            }
+            try {
+              const added = await effect("packed-add", uploadSignal, () => {
                 inputs.push(input);
                 bytes += input.length;
                 return (
@@ -368,6 +482,8 @@ export function createPackedSdk<P extends "browser" | "node">(
                     : input.length
                 ) as P extends "node" ? bigint : number;
               });
+              reportShards(input.length);
+              return added;
             } catch (error) {
               try {
                 await reservation.discard?.(input as FinishedPayload);
@@ -431,7 +547,19 @@ export function createPackedSdk<P extends "browser" | "node">(
                         receipt.objectId = id;
                       },
                     );
-                    result.push(handle(id));
+                    const state = backend.objectState(id);
+                    const now = new Date();
+                    result.push(
+                      handle({
+                        createdAt: state?.createdAt ?? now,
+                        dataShards,
+                        id,
+                        metadata: state?.metadata ?? new Uint8Array(),
+                        parityShards,
+                        size: state?.size ?? input.length,
+                        updatedAt: state?.updatedAt ?? now,
+                      }),
+                    );
                   },
                 );
               }
@@ -463,6 +591,48 @@ export function createPackedSdk<P extends "browser" | "node">(
             return result;
           });
         },
+        free() {
+          if (freed || disposal) return;
+          freed = true;
+          cancelled.abort();
+          ended = true;
+          // Tracked so close() awaits the retirement and reports a discard that
+          // failed; the handle stays listed until it settles for the same
+          // reason.
+          disposal = track(async () => {
+            await discardInputs();
+            try {
+              reservation.release();
+            } catch (error) {
+              failures.push(error);
+              errors.push(error);
+            }
+            uploads.delete(upload);
+            if (failures.length > 0)
+              throw new AggregateError(
+                failures,
+                "Packed source cleanup failed",
+              );
+          });
+          // The rejection is kept in errors for close(); this handler only keeps
+          // a free that nobody observes from becoming an unhandled rejection.
+          void disposal.catch(() => undefined);
+        },
+        length() {
+          return packedNumber(bytes);
+        },
+        optimalDataSize() {
+          return packedNumber(slabCapacity);
+        },
+        remaining() {
+          return packedNumber(slabCapacity - (bytes % slabCapacity));
+        },
+        slabs() {
+          return packedNumber(Math.ceil(bytes / slabCapacity));
+        },
+        [Symbol.dispose]() {
+          this.free();
+        },
       };
       uploads.add(upload);
       return upload;
@@ -479,20 +649,23 @@ export function createPackedSdk<P extends "browser" | "node">(
  */
 export function packedObjectHandles(
   appKey: PackedAppKey,
-  own: (object: PackedObject) => { id: string; metadata: Uint8Array },
-  register: (
-    object: PackedObject,
-    record: { id: string; metadata: Uint8Array },
-  ) => void,
-): (id: string) => PackedObject {
-  return (id) => {
-    const record: { id: string; metadata: Uint8Array } = {
-      id,
-      metadata: new Uint8Array(),
+  own: (object: PackedObject) => PackedObjectState,
+  register: (object: PackedObject, state: PackedObjectState) => void,
+): (initial: PackedObjectState) => PackedObject {
+  return (initial) => {
+    const state: PackedObjectState = {
+      ...initial,
+      metadata: new Uint8Array(initial.metadata),
     };
     const object = Object.freeze(
       Object.assign(Object.create(null), {
-        id: () => id,
+        createdAt: () => new Date(state.createdAt),
+        encodedSize: () => objectEncodedSize(state),
+        free() {
+          /* The mock keeps no native handle to release. */
+        },
+        id: () => state.id,
+        metadata: () => new Uint8Array(state.metadata),
         seal(this: PackedObject, selected: PackedAppKey) {
           if (this !== object)
             throw fail("foreign-handle", "Unknown packed object");
@@ -500,15 +673,49 @@ export function packedObjectHandles(
           if (selected !== appKey)
             throw fail("foreign-handle", "Unknown packed app key");
         },
+        size: () => state.size,
+        slabs: () => objectSlabs(state),
+        [Symbol.dispose]() {
+          /* The mock keeps no native handle to release. */
+        },
+        updatedAt: () => new Date(state.updatedAt),
         updateMetadata(this: PackedObject, metadata: Uint8Array) {
           if (this !== object)
             throw fail("foreign-handle", "Unknown packed object");
           own(object);
-          record.metadata = snapshotApplicationMetadata(metadata);
+          state.metadata = snapshotApplicationMetadata(metadata);
         },
       }),
     ) as PackedObject;
-    register(object, record);
+    register(object, state);
     return object;
   };
 }
+
+/** Bytes in one sector, the SDK's default for packed uploads. */
+const SHARD_BYTES = 4_194_304;
+
+function objectEncodedSize(state: PackedObjectState): number {
+  const optimal = state.dataShards * SHARD_BYTES;
+  return (
+    Math.ceil(state.size / optimal) *
+    (state.dataShards + state.parityShards) *
+    SHARD_BYTES
+  );
+}
+
+function objectSlabs(state: PackedObjectState): PackedSlab[] {
+  const optimal = state.dataShards * SHARD_BYTES;
+  const count = Math.ceil(state.size / optimal);
+  return Array.from({ length: count }, (_, index) => ({
+    encryptionKey: "",
+    length: Math.min(optimal, state.size - index * optimal),
+    minShards: state.dataShards,
+    offset: index * optimal,
+    // The mock has no hosts, so a slab names no sectors.
+    sectors: [],
+    version: 0,
+  }));
+}
+
+

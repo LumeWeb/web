@@ -11,6 +11,7 @@ import {
   type PackedObject,
   type PackedOptions,
   type PackedSdk,
+  type PackedShardProgress,
   type PackedUpload,
 } from "./packed.js";
 import type {
@@ -35,7 +36,12 @@ interface Session {
   readonly objects: Map<string, PackedObject>;
   readonly release: () => void;
   readonly sdk: PackedSdk<"browser" | "node">;
-  readonly uploads: Map<string, PackedUpload<"browser" | "node">>;
+  readonly uploads: Map<string, UploadRecord>;
+}
+/** One open upload, with the shard reports it has emitted so far. */
+interface UploadRecord {
+  readonly progress: PackedShardProgress[];
+  readonly upload: PackedUpload<"browser" | "node">;
 }
 const metadataLimit = 1024;
 
@@ -144,14 +150,19 @@ export function createPackedTransport(
     const { id: sessionId, target } = session(input, request);
     if (operation === "packed-add") {
       // The body is the source bytes, so the upload travels in the query.
-      const selected = upload(
+      const record = upload(
         target,
         new URL(request.url).searchParams.get("upload"),
       );
       if (!bodyStream) return invalid();
-      const detach = cancelOn(signal, selected);
+      const before = record.progress.length;
+      const detach = cancelOn(signal, record.upload);
       try {
-        return Response.json({ bytes: Number(await selected.add(bodyStream)) });
+        const bytes = Number(await record.upload.add(bodyStream));
+        return Response.json({
+          bytes,
+          shards: record.progress.slice(before),
+        });
       } finally {
         detach();
       }
@@ -174,22 +185,37 @@ export function createPackedTransport(
       return Response.json(null);
     }
     if (operation === "packed-upload") {
-      const created = target.sdk.uploadPacked(
-        body.options === undefined ? undefined : options(body.options),
-      );
+      const progress: PackedShardProgress[] = [];
+      const selected =
+        body.options === undefined ? {} : options(body.options);
+      const created = target.sdk.uploadPacked({
+        ...selected,
+        // A callback cannot cross the connection, so the server keeps the
+        // reports and returns them with the add that produced them.
+        ...(body.progress === true
+          ? { onShardUploaded: (shard: PackedShardProgress) => progress.push(shard) }
+          : {}),
+      });
       const uploadId = crypto.randomUUID();
-      target.uploads.set(uploadId, created);
+      target.uploads.set(uploadId, { progress, upload: created });
       return Response.json({ upload: uploadId });
     }
     if (operation === "packed-finalize") {
-      const settled = upload(target, body.upload);
+      const settled = upload(target, body.upload).upload;
       const detach = cancelOn(signal, settled);
+      const send = (object: PackedObject) => {
+        target.objects.set(object.id(), object);
+        return {
+          createdAt: object.createdAt().toISOString(),
+          id: object.id(),
+          metadata: [...object.metadata()],
+          size: object.size(),
+          updatedAt: object.updatedAt().toISOString(),
+        };
+      };
       try {
         return Response.json({
-          objects: (await settled.finalize()).map((object) => {
-            target.objects.set(object.id(), object);
-            return object.id();
-          }),
+          objects: (await settled.finalize()).map(send),
         });
       } catch (error) {
         if (!(error instanceof PackedFinalizeError)) throw error;
@@ -198,10 +224,7 @@ export function createPackedTransport(
         return Response.json(
           {
             code: failureCode(error.cause),
-            objects: error.objects.map((object) => {
-              target.objects.set(object.id(), object);
-              return object.id();
-            }),
+            objects: error.objects.map(send),
           },
           { status: 409 },
         );
@@ -216,7 +239,7 @@ export function createPackedTransport(
         await target.sdk.close();
         return Response.json(null);
       }
-      await upload(target, body.upload).dispose();
+      await upload(target, body.upload).upload.dispose();
       return Response.json(null);
     }
     if (operation === "packed-pin") {
@@ -399,7 +422,10 @@ function options(value: unknown): PackedOptions {
   };
   const selected: { -readonly [K in keyof PackedOptions]: PackedOptions[K] } =
     {};
-  for (const key of supported as (keyof PackedOptions)[]) {
+  const numeric = supported as (
+    "dataShards" | "maxBufferedSlabs" | "parityShards"
+  )[];
+  for (const key of numeric) {
     const value = count(key);
     if (value !== undefined) selected[key] = value;
   }

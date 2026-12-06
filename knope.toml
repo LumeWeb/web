@@ -37,6 +37,10 @@ changelog = "libs/sia-session/CHANGELOG.md"
 versioned_files = ["libs/sia-testing/package.json"]
 changelog = "libs/sia-testing/CHANGELOG.md"
 
+[packages."@lumeweb/sia-upload-pool"]
+versioned_files = ["libs/sia-upload-pool/package.json"]
+changelog = "libs/sia-upload-pool/CHANGELOG.md"
+
 [packages."@lumeweb/sia-video-source"]
 versioned_files = ["libs/sia-video-source/package.json"]
 changelog = "libs/sia-video-source/CHANGELOG.md"

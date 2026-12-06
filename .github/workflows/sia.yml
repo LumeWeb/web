@@ -8,6 +8,7 @@ on:
       - "libs/sia-session/**"
       - "libs/sia-testing/**"
       - "libs/sia-app-access/**"
+      - "libs/sia-upload-pool/**"
       - "libs/sia-video-source/**"
       - "libs/uppy-sia-upload/**"
       - "libs/tsdown-config/**"
@@ -24,6 +25,7 @@ on:
       - "libs/sia-session/**"
       - "libs/sia-testing/**"
       - "libs/sia-app-access/**"
+      - "libs/sia-upload-pool/**"
       - "libs/sia-video-source/**"
       - "libs/uppy-sia-upload/**"
       - "libs/tsdown-config/**"
@@ -119,6 +121,23 @@ jobs:
       - name: "demo: lint"
         run: pnpm --filter=@lumeweb/sia-video-demo lint
 
+  pool:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/sia-setup
+      - name: "pool: typecheck"
+        run: pnpm --filter=@lumeweb/sia-upload-pool typecheck
+      - name: "pool: lint"
+        run: pnpm --filter=@lumeweb/sia-upload-pool lint
+      - name: "pool: format"
+        run: pnpm --filter=@lumeweb/sia-upload-pool format:check
+      - name: "pool: unit"
+        run: pnpm --filter=@lumeweb/sia-upload-pool test
+      - name: "pool: package"
+        run: pnpm --filter=@lumeweb/sia-upload-pool test:package
+
   uppy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -127,6 +146,8 @@ jobs:
       - uses: ./.github/actions/sia-setup
       - name: "uppy: build sia-app-access"
         run: pnpm --filter=@lumeweb/sia-app-access build
+      - name: "uppy: build sia-upload-pool"
+        run: pnpm --filter=@lumeweb/sia-upload-pool build
       - name: "uppy: typecheck"
         run: pnpm --filter=@lumeweb/uppy-sia-upload typecheck
       - name: "uppy: lint"

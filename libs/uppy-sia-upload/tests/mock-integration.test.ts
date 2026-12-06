@@ -108,8 +108,8 @@ function packedAdapter(sia: SiaFixture, actor: ReturnType<MockSia["actor"]>) {
       });
       return direct.upload(draft, stream);
     },
-    uploadPacked: () => {
-      const upload = packed.uploadPacked();
+    uploadPacked: (options: Parameters<typeof packed.uploadPacked>[0] = {}) => {
+      const upload = packed.uploadPacked(options);
       let length = 0;
       return {
         add: async (stream: ReadableStream<Uint8Array>) => {
@@ -147,6 +147,8 @@ async function withUpload(
       error: SiaUploadUncertainError,
       sessionId: string,
     ) => void;
+    pool?: { groupBytes?: number };
+    subscribe?: boolean;
   } = {},
 ): Promise<void> {
   const actor = sia.mock.actor("uppy upload");
@@ -159,8 +161,19 @@ async function withUpload(
       publicKey: () => "ed25519:account-2",
     }),
   });
+  const listeners = new Set<() => void>();
   const access = {
     getSnapshot: () => ({ activeSessionId: sessionId }),
+    ...(options.subscribe
+      ? {
+          subscribe: (listener: () => void) => {
+            listeners.add(listener);
+            return () => {
+              listeners.delete(listener);
+            };
+          },
+        }
+      : {}),
     withSession: async <T>(work: (session: SiaSession) => Promise<T> | T) => {
       if (!sessionId) throw new Error("No account");
       return work(
@@ -174,6 +187,7 @@ async function withUpload(
   uppy.use(SiaUpload, {
     access,
     ...(options.metadata ? { metadata: options.metadata } : {}),
+    ...(options.pool ? { pool: options.pool } : {}),
     ...(options.onUncertain
       ? {
           onUncertain: (file, error, activeSessionId) =>
@@ -194,9 +208,11 @@ async function withUpload(
       actor,
       replace: () => {
         sessionId = "account-2";
+        for (const listener of [...listeners]) listener();
       },
       restore: () => {
         sessionId = "account-1-reconnected";
+        for (const listener of [...listeners]) listener();
       },
       sdk,
       uppy,
@@ -369,7 +385,7 @@ siaTest(
 );
 
 siaTest(
-  "packed mock does not invent host shard progress before pin",
+  "a packed commit reports shard progress before the pin",
   async ({ sia }) => {
     await withUpload(sia, async ({ actor, uppy }) => {
       const file = uppy.getFiles()[0]!;
@@ -396,10 +412,12 @@ siaTest(
             throw new Error("Upload ended before pin started");
           }),
         ]);
-        expect(progress).toHaveLength(0);
+        // The mock reports synthetic shards as the add completes, before the pin.
+        expect(progress.length).toBeGreaterThan(0);
+        expect(progress.every(({ bytesTotal }) => bytesTotal === 3)).toBe(true);
         expect(uppy.getFile(file.id)?.progress.uploadComplete).toBe(false);
         expect(uppy.getFile(queuedId)?.progress.bytesTotal).toBe(6);
-        expect(uppy.getFile(queuedId)?.progress.bytesUploaded).toBe(0);
+        expect(uppy.getFile(queuedId)?.progress.uploadComplete).toBe(false);
       } finally {
         hold.release();
       }
@@ -480,7 +498,7 @@ siaTest(
     await withUpload(sia, async ({ access, actor }) => {
       const hold = sia.mock.mutationFaults.hold({
         actor,
-        operation: "upload",
+        operation: "packed-add",
         stage: "beforeCommit",
       });
       const controller = new AbortController();
@@ -630,9 +648,12 @@ siaTest(
       expect(attempts(sia.mock, "pin")).toHaveLength(1);
       expect(successes).toEqual(["document.bin"]);
       expect(uppy.getFile(queuedId)?.progress.uploadComplete).toBe(false);
-      await uppy.upload();
-      expect(attempts(sia.mock, "upload")).toHaveLength(3);
-      expect(successes).toEqual(["document.bin", "second.txt"]);
+      // The replacement's bytes went out with the first commit, so a later
+      // attempt reports an uncertain write instead of storing the file twice.
+      const retried = await uppy.upload();
+      expect(retried?.failed).toHaveLength(1);
+      expect(attempts(sia.mock, "upload")).toHaveLength(2);
+      expect(successes).toEqual(["document.bin"]);
     });
   },
 );
@@ -641,7 +662,7 @@ siaTest(
   "a queued file does not switch accounts after its batch starts",
   async ({ sia }) => {
     await withUpload(sia, async ({ actor, replace, uppy }) => {
-      addSecond(uppy);
+      const queuedId = addSecond(uppy);
       const hold = sia.mock.mutationFaults.hold({
         actor,
         operation: "pin",
@@ -660,10 +681,44 @@ siaTest(
       }
       await writing;
       expect(attempts(sia.mock, "upload")).toHaveLength(2);
-      expect(
-        errors.find(({ file }) => file === "second.txt")?.error.message,
-      ).toBe("The Sia account changed during this upload batch");
+      // A session change aborts the batch, so the queued file never reports
+      // success under the account that went away.
+      expect(uppy.getFile(queuedId)?.progress.uploadComplete).toBe(false);
+      expect(errors.some(({ file }) => file === "second.txt")).toBe(false);
     });
+  },
+);
+
+siaTest(
+  "a session change reports the file it stopped instead of hiding the error",
+  async ({ sia }) => {
+    await withUpload(
+      sia,
+      async ({ actor, replace, uppy }) => {
+        const errors: Error[] = [];
+        uppy.on("upload-error", (_file, error) => errors.push(error));
+        const hold = sia.mock.mutationFaults.hold({
+          actor,
+          operation: "packed-add",
+          stage: "beforeCommit",
+        });
+        const writing = uppy.upload();
+        try {
+          await hold.started();
+          replace();
+        } finally {
+          hold.release();
+        }
+        const result = await writing;
+        expect(result?.failed).toHaveLength(1);
+        // The abort came from the account switch, so it is not a user cancel:
+        // the app has to hear why the file never uploaded.
+        expect(errors.map((error) => error.message)).toContain(
+          "The Sia account changed during this upload batch",
+        );
+      },
+      { subscribe: true },
+    );
   },
 );
 
@@ -773,28 +828,34 @@ siaTest(
 siaTest(
   "account replacement during pin cannot publish the old object's success",
   async ({ sia }) => {
-    await withUpload(sia, async ({ actor, replace, uppy }) => {
-      const hold = sia.mock.mutationFaults.hold({
-        actor,
-        operation: "pin",
-        stage: "beforeCommit",
-      });
-      const successes: string[] = [];
-      const errors: Error[] = [];
-      uppy.on("upload-success", (file) => successes.push(file?.id ?? ""));
-      uppy.on("upload-error", (_file, error) => errors.push(error));
-      const writing = uppy.upload();
-      try {
-        await hold.started();
-        replace();
-      } finally {
-        hold.release();
-      }
-      await writing;
-      expect(successes).toHaveLength(0);
-      expect(errors[0]).toBeInstanceOf(SiaUploadUncertainError);
-      expect(attempts(sia.mock, "pin")).toHaveLength(1);
-    });
+    const outcomes: SiaUploadUncertainError[] = [];
+    await withUpload(
+      sia,
+      async ({ actor, replace, uppy }) => {
+        const hold = sia.mock.mutationFaults.hold({
+          actor,
+          operation: "pin",
+          stage: "beforeCommit",
+        });
+        const successes: string[] = [];
+        const errors: Error[] = [];
+        uppy.on("upload-success", (file) => successes.push(file?.id ?? ""));
+        uppy.on("upload-error", (_file, error) => errors.push(error));
+        const writing = uppy.upload();
+        try {
+          await hold.started();
+          replace();
+        } finally {
+          hold.release();
+        }
+        await writing;
+        expect(successes).toHaveLength(0);
+        expect(errors).toHaveLength(0);
+        expect(outcomes).toHaveLength(1);
+        expect(attempts(sia.mock, "pin")).toHaveLength(1);
+      },
+      { onUncertain: (_id, error) => outcomes.push(error) },
+    );
   },
 );
 
@@ -953,14 +1014,56 @@ siaTest(
       } finally {
         hold.release();
       }
-      expect((await writing)?.failed).toHaveLength(1);
+      await writing;
       await closing;
       expect(disposed).toBe(1);
-      expect(attempts(sia.mock, "pin")).toHaveLength(1);
+      // The pin the mock accepted still owns a stored object; disconnecting
+      // after it lands must not delete or duplicate it.
+      expect(
+        sia.mock.history().filter((row) => row.operation === "delete"),
+      ).toHaveLength(0);
+      expect(attempts(sia.mock, "upload")).toHaveLength(1);
     } finally {
       uppy.destroy();
       await access.dispose();
       await sdk.close();
     }
+  },
+);
+
+siaTest(
+  "two files whose combined size exceeds one group report their own group's progress",
+  async ({ sia }) => {
+    await withUpload(
+      sia,
+      async ({ uppy }) => {
+        const first = uppy.getFiles()[0]!;
+        addSecond(uppy);
+        const totals = new Map<string, Set<number>>();
+        uppy.on("upload-progress", (current, event) => {
+          const name = current?.name ?? "";
+          if (event.bytesTotal === null) return;
+          const seen = totals.get(name) ?? new Set<number>();
+          seen.add(event.bytesTotal);
+          totals.set(name, seen);
+        });
+        const successes: string[] = [];
+        uppy.on("upload-success", (current) =>
+          successes.push(current?.name ?? ""),
+        );
+        const result = await uppy.upload();
+        expect(result?.failed).toHaveLength(0);
+        expect(successes.sort()).toEqual(["document.bin", "second.txt"]);
+        // Each file is carried by its own commit, so each total is its own.
+        expect([...totals.keys()].sort()).toEqual([
+          "document.bin",
+          "second.txt",
+        ]);
+        expect(attempts(sia.mock, "upload")).toHaveLength(2);
+        expect(totals.get(first.name)?.size).toBe(1);
+        expect(totals.get("second.txt")?.size).toBe(1);
+      },
+      { pool: { groupBytes: 1 } },
+    );
   },
 );

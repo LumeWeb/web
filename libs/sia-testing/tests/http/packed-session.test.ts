@@ -101,6 +101,14 @@ it("a connection answers the same reads, deletes and finalize results as direct 
         await wiredUpload.add(source([4, 5]));
         const [directObject] = await directUpload.finalize();
         const [wiredObject] = await wiredUpload.finalize();
+        // The finalize reply carries the object summary, not just its id.
+        expect(wiredObject!.size()).toBe(2);
+        expect(wiredObject!.metadata()).toEqual(new Uint8Array());
+        expect(wiredObject!.createdAt()).toBeInstanceOf(Date);
+        expect(wiredObject!.updatedAt()).toBeInstanceOf(Date);
+        // No options means the SDK defaults: 10 data shards, 20 parity.
+        expect(wiredObject!.encodedSize()).toBe(30 * 4_194_304);
+        expect(wiredObject!.slabs()).toHaveLength(1);
         // An unpinned packed write stays out of reads on both surfaces.
         await expect(wired.object(wiredObject!.id())).rejects.toMatchObject({
           code: "not-found",
@@ -235,6 +243,223 @@ it("denies packed operations to connections that are not the owner", async () =>
         await expect(sdk.uploadPacked().add(source([1]))).rejects.toMatchObject(
           { code: "denied" },
         );
+      } finally {
+        await sdk.close();
+        await server.close();
+      }
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
+it("a connection raises the shard callbacks the upload reported", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const actor = mock.actor("shard observer");
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: actor,
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      const shards: { shardIndex: number; slabIndex: number }[] = [];
+      try {
+        const upload = sdk.uploadPacked({
+          dataShards: 1,
+          onShardUploaded: (shard) =>
+            shards.push({
+              shardIndex: shard.shardIndex,
+              slabIndex: shard.slabIndex,
+            }),
+          parityShards: 1,
+        });
+        await upload.add(source([1, 2, 3]));
+        // One data shard and one parity shard, both from the same slab.
+        expect(shards).toEqual([
+          { shardIndex: 0, slabIndex: 0 },
+          { shardIndex: 1, slabIndex: 0 },
+        ]);
+        await upload.add(source([4]));
+        expect(shards).toHaveLength(4);
+        // Still inside slab 0, so the add repeats that slab's shards.
+        expect(shards[2]).toEqual({ shardIndex: 0, slabIndex: 0 });
+      } finally {
+        await sdk.close();
+        await server.close();
+      }
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
+it("a throwing shard listener neither fails the add nor drops shards", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const actor = mock.actor("shard thrower");
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: actor,
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      let raised = 0;
+      try {
+        const upload = sdk.uploadPacked({
+          dataShards: 1,
+          onShardUploaded: () => {
+            raised += 1;
+            throw new Error("listener failed");
+          },
+          parityShards: 1,
+        });
+        await expect(upload.add(source([1, 2, 3]))).resolves.toBe(3);
+        expect(raised).toBe(2);
+        await expect(upload.finalize()).resolves.toHaveLength(1);
+      } finally {
+        await sdk.close();
+        await server.close();
+      }
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
+it("a connection callback sees the add it reports counted", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const actor = mock.actor("shard counter");
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: actor,
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      const lengths: number[] = [];
+      try {
+        const upload = sdk.uploadPacked({
+          dataShards: 1,
+          onShardUploaded: () => lengths.push(upload.length()),
+          parityShards: 1,
+        });
+        await upload.add(source([1, 2, 3]));
+        await upload.add(source([4]));
+        // The direct session counts an add before it reports, so a listener
+        // that reads length() sees the bytes it was told about.
+        expect(lengths).toEqual([3, 3, 4, 4]);
+        expect(upload.length()).toBe(4);
+      } finally {
+        await sdk.close();
+        await server.close();
+      }
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
+it("freeing a failed connection upload reports cleanup instead of an unhandled rejection", async () => {
+  const unhandled: unknown[] = [];
+  const record = (error: unknown) => unhandled.push(error);
+  process.on("unhandledRejection", record);
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: mock.actor("failed writer"),
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      try {
+        const upload = sdk.uploadPacked();
+        await expect(
+          upload.add(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.error(new Error("reader failed"));
+              },
+            }),
+          ),
+        ).rejects.toBeInstanceOf(Error);
+        upload.free();
+        // Let the cleanup the free started settle before looking for a leak.
+        await new Promise((settle) => setTimeout(settle, 10));
+        expect(unhandled).toEqual([]);
+        // The failed stream is the add's error, not a cleanup failure.
+        await expect(sdk.close()).resolves.toBeUndefined();
+      } finally {
+        await server.close();
+      }
+    });
+  } finally {
+    process.off("unhandledRejection", record);
+    await mock.close();
+  }
+});
+
+it("freeing a healthy connection upload leaves the session clean", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: mock.actor("clean writer"),
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      try {
+        const upload = sdk.uploadPacked();
+        await upload.add(source([1]));
+        upload.free();
+        // The cancel the free sends must not be aborted by the free itself.
+        await new Promise((settle) => setTimeout(settle, 10));
+        await expect(sdk.close()).resolves.toBeUndefined();
+      } finally {
+        await server.close();
+      }
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
+it("a connection refuses a shard total above 256 before the upload starts", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: mock.actor("large geometry"),
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      try {
+        expect(() =>
+          sdk.uploadPacked({ dataShards: 250, parityShards: 7 }),
+        ).toThrow(/Unsupported packed configuration/);
+        const accepted = sdk.uploadPacked({
+          dataShards: 64,
+          parityShards: 192,
+        });
+        accepted.cancel();
       } finally {
         await sdk.close();
         await server.close();

@@ -12,6 +12,7 @@ import {
   uploadPackedBatch,
 } from "./packed-batch.ts";
 import {
+  SiaUploadCancelledError,
   SiaUploadUncertainError,
   type SiaWriteOptions,
   type UploadAccess,
@@ -42,6 +43,13 @@ export interface SiaUploadOptions {
     error: SiaUploadUncertainError,
     sessionId: string,
   ) => void;
+  /** Overrides for the device budget the plugin derives from memory. */
+  readonly pool?: {
+    readonly commits?: number;
+    /** Bytes one packed commit may hold before another starts. */
+    readonly groupBytes?: number;
+    readonly slabDepth?: number;
+  };
 }
 
 interface AdmittedFile {
@@ -52,6 +60,12 @@ interface AdmittedFile {
 
 interface Pending {
   controller: AbortController;
+  /**
+   * Why the controller was aborted. A user cancel hides the failure, because
+   * the file is gone or the queue is being cleared; a session change does not,
+   * because the app still holds the file and has to hear why it stalled.
+   */
+  reason: "cancelled" | "session";
   settle: () => void;
   settled: Promise<void>;
 }
@@ -143,11 +157,17 @@ export default class SiaUpload extends BasePlugin<
   ): void {
     for (const [index, { file, pending }] of admitted.entries()) {
       const outcome = outcomes[index]!;
+      // A cancel leaves the file removed or the queue cleared, so its failure
+      // is not news. An abort from a session change is the opposite: the file
+      // is still queued and the app has to hear that its write stopped.
+      const cancelled =
+        pending.reason === "cancelled" && pending.controller.signal.aborted;
       if ("error" in outcome) {
         if (outcome.error instanceof SiaUploadUncertainError)
           this.#reportUncertain(file, outcome.error, sessionId, accountKey);
         if (
-          !pending.controller.signal.aborted &&
+          !outcome.landed &&
+          !cancelled &&
           this.#installed &&
           this.uppy.getFile(file.id)
         )
@@ -155,20 +175,19 @@ export default class SiaUpload extends BasePlugin<
             this.uppy.emit(
               "upload-error",
               file,
-              outcome.error instanceof Error
-                ? outcome.error
-                : new Error("Sia upload failed"),
+              pending.reason === "session" &&
+                outcome.error instanceof SiaUploadCancelledError
+                ? new Error("The Sia account changed during this upload batch")
+                : outcome.error instanceof Error
+                  ? outcome.error
+                  : new Error("Sia upload failed"),
             ),
           );
         continue;
       }
       if (!outcome.result)
         throw new Error("Packed upload did not return an outcome");
-      if (
-        pending.controller.signal.aborted ||
-        !this.#installed ||
-        !this.uppy.getFile(file.id)
-      ) {
+      if (cancelled || !this.#installed || !this.uppy.getFile(file.id)) {
         this.#reportUncertain(
           file,
           new SiaUploadUncertainError(outcome.result.objectId),
@@ -288,7 +307,12 @@ export default class SiaUpload extends BasePlugin<
         const settled = new Promise<void>((resolve) => {
           settle = resolve;
         });
-        const pending: Pending = { controller, settle, settled };
+        const pending: Pending = {
+          controller,
+          reason: "cancelled",
+          settle,
+          settled,
+        };
         this.#pending.set(file.id, pending);
         admitted.push({
           entry: {
@@ -323,10 +347,21 @@ export default class SiaUpload extends BasePlugin<
         });
       }
       if (!admitted.length) return;
+      // The pool cannot see the account, so a session change has to reach it as
+      // an abort of the files this batch admitted.
+      const unsubscribe = this.opts.access.subscribe?.(() => {
+        if (this.opts.access.getSnapshot().activeSessionId === sessionId)
+          return;
+        for (const { pending } of admitted) {
+          pending.reason = "session";
+          pending.controller.abort();
+        }
+      });
       try {
         const outcomes = await uploadPackedBatch(
           this.opts.access,
           admitted.map(({ entry }) => entry),
+          this.opts.pool ?? {},
         );
         this.#reportOutcomes(admitted, outcomes, sessionId!, accountKey!);
       } catch (error) {
@@ -345,6 +380,7 @@ export default class SiaUpload extends BasePlugin<
             );
         }
       } finally {
+        unsubscribe?.();
         for (const { file, pending } of admitted) {
           if (this.#pending.get(file.id) === pending)
             this.#pending.delete(file.id);

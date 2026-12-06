@@ -446,9 +446,8 @@ owner access and actor capabilities. `platform` is `"node"` or `"browser"`;
 `add(stream)` returns `Promise<bigint>` or `Promise<number>` respectively,
 matching that part of SDK 0.2.0. The handle from `uploadPacked(options?)` is
 synchronous. The supported options are positive safe integer `dataShards`,
-`parityShards` and `maxBufferedSlabs`. They validate caller configuration;
-they do not change simulated storage layout. Host progress callbacks are
-unsupported and reject before admission.
+`parityShards`, `maxBufferedSlabs` and an `onShardUploaded` callback. The counts
+validate caller configuration; they do not change simulated storage layout.
 
 ```ts
 const sdk = mock.packedSdk({
@@ -478,6 +477,53 @@ try {
   await sdk.close();
 }
 ```
+
+A successful add reports one synthetic shard per encoded shard through
+`onShardUploaded`, using `shardSize` 4 MiB, zero `elapsedMs` and a host key
+built from the shard index, as `mock.uploadSdk` does for single uploads. Slab
+indexes are absolute to the handle: an add that stays inside the current slab
+repeats that slab's shards, and an add that crosses a boundary reports the slab
+it leaves and the one it enters. The SDK reports a slab once, when it spawns,
+so this mock names the same slab earlier and possibly more than once. A failed
+add reports nothing, and an add of zero bytes reports nothing because the SDK
+spawns no slab for it. The shard total is capped at 256, as
+`UploadOptions::validate` does; its redundancy-ratio and recovery-probability
+checks are not simulated. A throwing callback cannot fail the add because the
+WASM binding does not propagate the throw. Nothing here simulates a host
+transfer, transfer timing, a host retry or a native slab: a shard repeats when
+a later add spans its slab again, so deduplication by `slabIndex:shardIndex` is
+exercised, but a retry that re-reports an uploaded shard is not. The
+connection-backed packed session carries the same callback: a function cannot
+cross the connection, so the server keeps each upload's reports and returns
+them with the add that produced them, and the client raises the callback as the
+reply is read.
+
+The handle also mirrors the rest of SDK 0.2.0's `PackedUpload`: `free()`,
+`length()`, `optimalDataSize()`, `remaining()`, `slabs()` and
+`[Symbol.dispose]()`, plus a mock-only `dispose()` promise that awaits the
+cleanup `free()` starts. `length` counts bytes added, `optimalDataSize` is
+`dataShards × 4 MiB`, and `remaining` and `slabs` follow from that size. Each
+object carries `free()` and `[Symbol.dispose]()` as well. These members release
+nothing native and report the simulated layout, not measurements.
+
+A failed `add` keeps the bytes it read as padding in the current slab, counted
+in `length()`, `remaining()` and `slabs()`, and registers no object, as the SDK
+documents. `slabs()` is `ceil(bytes / optimalDataSize())`, so an upload that
+added nothing reports 0.
+
+The finalized object handle carries the SDK's reads and writes: `id()`,
+`size()`, `metadata()`, `createdAt()`, `updatedAt()`, `encodedSize()`,
+`slabs()`, `updateMetadata()`, `seal(key)` and `free()`. `size` and the
+timestamps come from the staged object, `encodedSize` is
+`slabs × (dataShards + parityShards) × 4 MiB`, and each slab covers
+`dataShards × 4 MiB` of the object with `offset`, `length`, `minShards` and
+`version`; its `sectors` are empty because the mock has no hosts. The
+connection-backed session carries the same summary in its finalize reply, so
+both surfaces answer these reads from the same values.
+
+`seal(key)` still only validates ownership and returns nothing, and there is no
+`truncate()` or static `open()`: the mock does not seal objects and does not
+keep the payload bytes a truncate would rewrite.
 
 Each successful add produces one independently pinnable object, including a
 zero-byte input. No adds produces no objects. IDs use the run identity and
