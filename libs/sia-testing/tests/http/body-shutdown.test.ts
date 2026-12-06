@@ -14,13 +14,23 @@ const app = {
   serviceUrl: "https://example.invalid",
 };
 
-async function bounded<T>(pending: Promise<T>, label: string): Promise<T> {
+// Building and delivering a listing whose body is tens of megabytes costs CPU
+// and socket time, so the waits that cover it allow for a loaded runner while
+// still failing on a hang. This stays well under each test's timeout so the
+// labeled bound reports the slow wait instead of vitest aborting the test.
+const DRAIN_MS = 10_000;
+
+async function bounded<T>(
+  pending: Promise<T>,
+  label: string,
+  timeoutMs = 2000,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       pending,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(label)), 2000);
+        timer = setTimeout(() => reject(new Error(label)), timeoutMs);
       }),
     ]);
   } finally {
@@ -192,117 +202,138 @@ it.each(["POST", "OPTIONS"])(
   },
 );
 
-it("listener close leaves a late-completing registration unconsumed while preserving an earlier reply", async () => {
-  const mock = createMockSia();
-  const server = await startMockServer(mock);
-  const observer = await startMockServer(mock);
-  let peer: ReturnType<typeof connect> | undefined;
-  let disconnected: Promise<void> | undefined;
-  let closing: Promise<void> | undefined;
-  try {
-    await mock.run({ app }, async (run) => {
-      const auth = createMockAuth(
-        observer.connection({
-          access: run.auth.registrationAccess,
-          as: mock.actor("auth observer"),
-        }),
-      );
-      try {
-        const approval = await auth.requestConnection(app);
-        await run.auth.approve(approval.responseUrl);
-        const file = await bytesFixture({
-          bytes: Uint8Array.of(1),
-          name: "backpressure",
-        });
-        // Small replies can finish into the socket buffer before reads pause.
-        await run.objects.upload({
-          file,
-          metadata: new Uint8Array(16 * 1024 * 1024),
-          name: file.name,
-        });
-        const big = server.connection({
-          access: run.ownerAccess,
-          as: mock.actor("large reply"),
-        });
-        const actor = mock.actor("held reader");
-        const owner = server.connection({ access: run.ownerAccess, as: actor });
-        const registration = server.connection({
-          access: run.auth.registrationAccess,
-          as: mock.actor("late registration"),
-        });
-        const hold = mock.faults.hold({ actor, operation: "objects" });
-        const url = new URL(owner.url);
-        const body = JSON.stringify({
-          id: approval.id,
-          phrase: run.auth.fixturePhrase,
-        });
-        peer = connect({ host: url.hostname, port: Number(url.port) });
-        peer.on("error", () => {
-          // Delivery failures remain visible through the response assertions.
-        });
-        disconnected = new Promise<void>((resolve) =>
-          peer!.once("close", () => resolve()),
-        );
-        let received = "";
-        peer.on("data", (chunk: Buffer) => {
-          received += chunk.toString();
-        });
-        await bounded(once(peer, "connect"), "peer did not connect");
-        peer.write(
-          `GET ${url.pathname}${big.client}/objects?offset=0&limit=1 HTTP/1.1\r\nHost: ${url.host}\r\nAuthorization: Bearer ${big.credential.keyHex}\r\n\r\n` +
-            `GET ${url.pathname}${owner.client}/objects?offset=0&limit=1 HTTP/1.1\r\nHost: ${url.host}\r\nAuthorization: Bearer ${owner.credential.keyHex}\r\n\r\n` +
-            `POST ${url.pathname}${registration.client}/auth-register HTTP/1.1\r\nHost: ${url.host}\r\nAuthorization: Bearer ${registration.credential.keyHex}\r\nContent-Length: ${Buffer.byteLength(body)}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n${body.slice(0, 1)}`,
-        );
-        await bounded(hold.started(), "held request did not dispatch");
-        peer.pause();
-        closing = server.close();
-        await bounded(
-          new Promise<void>((resolve, reject) =>
-            peer!.write(body.slice(1), (error) =>
-              error ? reject(error) : resolve(),
-            ),
-          ),
-          "peer did not finish registration body",
-        );
-        peer.resume();
-        await bounded(closing, "completed registration kept listener open");
-        await bounded(disconnected, "peer did not finish responses");
-        expect(received).toContain('"code":"closed"');
-        expect(await hold.cancelled()).toMatchObject({ status: "cancelled" });
-        expect(
-          mock.history().filter((entry) => entry.status === "cancelled"),
-        ).toHaveLength(1);
-        // Another listener shares the active run, so successful registration proves approval survived.
-        await expect(
-          auth.register(approval, run.auth.fixturePhrase),
-        ).resolves.toEqual(owner.credential);
-        expect(received).toContain("HTTP/1.1 200 OK");
-        expect(received).toContain("\r\n0\r\n\r\nHTTP/1.1 410 Gone");
-        expect(received.match(/410 Gone/g)).toHaveLength(2);
-      } finally {
-        await auth.close();
-      }
-    });
-  } finally {
-    peer?.destroy();
+it(
+  "listener close leaves a late-completing registration unconsumed while preserving an earlier reply",
+  { timeout: 60_000 },
+  async () => {
+    const mock = createMockSia();
+    const server = await startMockServer(mock);
+    const observer = await startMockServer(mock);
+    let peer: ReturnType<typeof connect> | undefined;
+    let disconnected: Promise<void> | undefined;
+    let closing: Promise<void> | undefined;
     try {
-      await bounded(
-        closing ?? server.close(),
-        "listener did not close after peer cleanup",
-      );
-      if (disconnected) await bounded(disconnected, "peer did not close");
+      await mock.run({ app }, async (run) => {
+        const auth = createMockAuth(
+          observer.connection({
+            access: run.auth.registrationAccess,
+            as: mock.actor("auth observer"),
+          }),
+        );
+        try {
+          const approval = await auth.requestConnection(app);
+          await run.auth.approve(approval.responseUrl);
+          const file = await bytesFixture({
+            bytes: Uint8Array.of(1),
+            name: "backpressure",
+          });
+          // Small replies can finish into the socket buffer before reads pause.
+          // The listing repeats this metadata as a JSON number array, and a
+          // three-digit byte costs four characters, so 6 MiB is a body several
+          // times larger than the loopback buffers could take.
+          await run.objects.upload({
+            file,
+            metadata: new Uint8Array(6 * 1024 * 1024).fill(0xff),
+            name: file.name,
+          });
+          const big = server.connection({
+            access: run.ownerAccess,
+            as: mock.actor("large reply"),
+          });
+          const actor = mock.actor("held reader");
+          const owner = server.connection({
+            access: run.ownerAccess,
+            as: actor,
+          });
+          const registration = server.connection({
+            access: run.auth.registrationAccess,
+            as: mock.actor("late registration"),
+          });
+          const hold = mock.faults.hold({ actor, operation: "objects" });
+          const url = new URL(owner.url);
+          const body = JSON.stringify({
+            id: approval.id,
+            phrase: run.auth.fixturePhrase,
+          });
+          peer = connect({ host: url.hostname, port: Number(url.port) });
+          peer.on("error", () => {
+            // Delivery failures remain visible through the response assertions.
+          });
+          disconnected = new Promise<void>((resolve) =>
+            peer!.once("close", () => resolve()),
+          );
+          let received = "";
+          peer.on("data", (chunk: Buffer) => {
+            received += chunk.toString();
+          });
+          await bounded(once(peer, "connect"), "peer did not connect");
+          peer.write(
+            `GET ${url.pathname}${big.client}/objects?offset=0&limit=1 HTTP/1.1\r\nHost: ${url.host}\r\nAuthorization: Bearer ${big.credential.keyHex}\r\n\r\n` +
+              `GET ${url.pathname}${owner.client}/objects?offset=0&limit=1 HTTP/1.1\r\nHost: ${url.host}\r\nAuthorization: Bearer ${owner.credential.keyHex}\r\n\r\n` +
+              `POST ${url.pathname}${registration.client}/auth-register HTTP/1.1\r\nHost: ${url.host}\r\nAuthorization: Bearer ${registration.credential.keyHex}\r\nContent-Length: ${Buffer.byteLength(body)}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n${body.slice(0, 1)}`,
+          );
+          await bounded(hold.started(), "held request did not dispatch");
+          peer.pause();
+          closing = server.close();
+          await bounded(
+            new Promise<void>((resolve, reject) =>
+              peer!.write(body.slice(1), (error) =>
+                error ? reject(error) : resolve(),
+              ),
+            ),
+            "peer did not finish registration body",
+          );
+          peer.resume();
+          await bounded(
+            closing,
+            "completed registration kept listener open",
+            DRAIN_MS,
+          );
+          await bounded(
+            disconnected,
+            "peer did not finish responses",
+            DRAIN_MS,
+          );
+          expect(received).toContain('"code":"closed"');
+          expect(await hold.cancelled()).toMatchObject({ status: "cancelled" });
+          expect(
+            mock.history().filter((entry) => entry.status === "cancelled"),
+          ).toHaveLength(1);
+          // Another listener shares the active run, so successful registration proves approval survived.
+          await expect(
+            auth.register(approval, run.auth.fixturePhrase),
+          ).resolves.toEqual(owner.credential);
+          expect(received).toContain("HTTP/1.1 200 OK");
+          expect(received).toContain("\r\n0\r\n\r\nHTTP/1.1 410 Gone");
+          expect(received.match(/410 Gone/g)).toHaveLength(2);
+        } finally {
+          await auth.close();
+        }
+      });
     } finally {
+      peer?.destroy();
       try {
-        await observer.close();
+        await bounded(
+          closing ?? server.close(),
+          "listener did not close after peer cleanup",
+          DRAIN_MS,
+        );
+        if (disconnected)
+          await bounded(disconnected, "peer did not close", DRAIN_MS);
       } finally {
-        await mock.close();
+        try {
+          await observer.close();
+        } finally {
+          await mock.close();
+        }
       }
     }
-  }
-});
+  },
+);
 
 it.each(["partial", "upload-method"])(
   "listener reclaims a reused connection's %s body but waits for an unread reply to drain",
+  { timeout: 60_000 },
   async (mode) => {
     const mock = createMockSia();
     const server = await startMockServer(mock);
@@ -327,10 +358,13 @@ it.each(["partial", "upload-method"])(
           bytes: Uint8Array.of(1),
           name: "independent reply",
         });
-        // Keep a real response pending beyond the loopback socket's write buffer.
+        // Keep a real response pending beyond the loopback socket's write
+        // buffer. The listing repeats this metadata as a JSON number array, and
+        // a three-digit byte costs four characters, so 6 MiB is a body several
+        // times larger than the buffers could take without a 16 MiB fixture.
         await run.objects.upload({
           file,
-          metadata: new Uint8Array(16 * 1024 * 1024),
+          metadata: new Uint8Array(6 * 1024 * 1024).fill(0xff),
           name: file.name,
         });
         const connection = server.connection({
@@ -377,9 +411,14 @@ it.each(["partial", "upload-method"])(
         );
         const received = once(bigClient, "response");
         bigClient.end();
-        [large] = (await bounded(received, "large reply did not start")) as [
-          IncomingMessage,
-        ];
+        // Building the listing costs CPU, and a loaded runner can take seconds
+        // before the headers go out; the bound still catches a reply that never
+        // starts.
+        [large] = (await bounded(
+          received,
+          "large reply did not start",
+          15_000,
+        )) as [IncomingMessage];
         expect(large.statusCode).toBe(200);
         expect(bigClient.socket).not.toBe(reusedSocket);
         const largeEnded = new Promise<void>((resolve, reject) => {
@@ -444,16 +483,24 @@ it.each(["partial", "upload-method"])(
         expect(closeSettled).toBe(false);
         expect(mock.history()).toEqual(history);
         large.resume();
-        await bounded(largeEnded, "unrelated reply did not end");
-        await bounded(closing, "listener did not close after reply delivery");
+        await bounded(largeEnded, "unrelated reply did not end", DRAIN_MS);
+        await bounded(
+          closing,
+          "listener did not close after reply delivery",
+          DRAIN_MS,
+        );
       });
     } finally {
       large?.destroy();
       for (const client of clients) client.destroy();
       agent.destroy();
       try {
-        await bounded(closing ?? server.close(), "listener did not close");
-        await bounded(Promise.all(closed), "clients did not close");
+        await bounded(
+          closing ?? server.close(),
+          "listener did not close",
+          DRAIN_MS,
+        );
+        await bounded(Promise.all(closed), "clients did not close", DRAIN_MS);
       } finally {
         await mock.close();
       }
