@@ -147,8 +147,11 @@ const CANCELLED: ItemOutcome = { cancelled: true, ok: false };
  * Uploads every item, one commit per group, and returns one outcome per item in
  * input order.
  *
- * Throws only for an argument that makes every outcome meaningless: a commit
- * count, buffer depth or group limit that is not a positive safe integer.
+ * Throws for an argument that makes every outcome meaningless: a commit count,
+ * buffer depth or group limit that is not a positive safe integer. A session
+ * that throws after a commit accepted bytes leaves that item's ids unknowable,
+ * so the batch releases everything it holds and rethrows rather than report a
+ * cancellation or a retryable failure for a write that may have landed.
  */
 export async function runUploadBatch<Object extends WriteObject>(
   items: readonly PooledItem[],
@@ -615,11 +618,14 @@ export async function runUploadBatch<Object extends WriteObject>(
     }
   };
 
-  await Promise.all(planned.map((group) => pool(() => runGroup(group))));
-  // Every group has scheduled its pins by now; wait for them before releasing
-  // the objects they update.
+  const groups = planned.map((group) => pool(() => runGroup(group)));
+  const settled = await Promise.allSettled(groups);
+  // Every group has scheduled its pins by now, including one that rejected, so
+  // the objects those pins update stay alive until they return.
   await Promise.allSettled(pinWork);
   for (const cleanup of cleanupWork) cleanup();
+  const failed = settled.find((entry) => entry.status === "rejected");
+  if (failed?.status === "rejected") throw failed.reason;
   return results.map((outcome) => outcome ?? CANCELLED);
 }
 

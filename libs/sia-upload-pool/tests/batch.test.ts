@@ -5,6 +5,7 @@
  * batch classifies those answers. They prove nothing about Sia: a native write,
  * a host transfer and a real pin are all outside what a double can show.
  */
+import { getEventListeners } from "node:events";
 import { expect, it } from "vitest";
 import {
   type PooledItem,
@@ -37,6 +38,7 @@ interface Behaviour {
   finalizeError?: Error;
   gate?: () => Promise<void>;
   objectBytes?: (bytes: number) => number;
+  objectIdError?: (calls: number) => Error | undefined;
   pinError?: (id: string) => Error | undefined;
   pinGate?: () => Promise<void>;
   refuseShardCallback?: boolean;
@@ -75,6 +77,7 @@ function makeSession(behaviour: Behaviour = {}) {
     finalizes: 0,
     freedHandles: 0,
     handles: 0,
+    idCalls: 0,
     maxPinsInFlight: 0,
     maxRunning: 0,
     options: [] as {
@@ -163,7 +166,12 @@ function makeSession(behaviour: Behaviour = {}) {
                   throw new Error("object free failed");
               },
               freed: 0,
-              id: () => `obj-${state.handles}-${index}`,
+              id: () => {
+                state.idCalls++;
+                const error = behaviour.objectIdError?.(state.idCalls);
+                if (error) throw error;
+                return `obj-${state.handles}-${index}`;
+              },
               metadata: undefined,
               updateMetadata(metadata: Uint8Array): void {
                 object.metadata = metadata;
@@ -714,6 +722,29 @@ it("a batch stopped while its pins queue does not pin the rest", async () => {
     error: "Upload cancelled before the object pin started",
     ok: false,
   });
+});
+
+it("frees the objects and handle of a group that rejects after scheduling pins", async () => {
+  const abort = new AbortController();
+  const fake = makeSession({
+    // The lookup that throws comes after the first item queued its pin, which
+    // is the case that defers the group's cleanup, and it throws again in the
+    // catch that reads the ids, so the group rejects.
+    objectIdError: (calls) =>
+      calls >= 2 ? new Error("object id unavailable") : undefined,
+  });
+  await expect(
+    runUploadBatch([item("a", 10), item("b", 10)], {
+      commits: 1,
+      session: fake.session,
+      signal: abort.signal,
+      slabDepth: 1,
+    }),
+  ).rejects.toThrow("object id unavailable");
+  // A group that rejects still frees what it finalized and drops its abort
+  // listener, so the rejection does not leak either.
+  expect(fake.objects.map((object) => object.freed)).toEqual([1, 1]);
+  expect(getEventListeners(abort.signal, "abort")).toHaveLength(0);
 });
 
 it("releases the commit permit while a pin is in flight", async () => {
