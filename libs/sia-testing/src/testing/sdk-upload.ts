@@ -168,12 +168,16 @@ export function createUploadSdk(
           throw fail("unsupported", "Upload options are not simulated");
         const dataShards = options?.dataShards ?? 10;
         const parityShards = options?.parityShards ?? 20;
+        // UploadOptions::validate (sia_storage_wasm/v0.8.5) refuses zero data
+        // or parity shards and caps the total at MAX_TOTAL_SHARDS = 256. Its
+        // redundancy and recovery-probability checks are not simulated, so a
+        // caller outside that range still uploads here.
         if (
           !Number.isSafeInteger(dataShards) ||
           dataShards < 1 ||
           !Number.isSafeInteger(parityShards) ||
-          parityShards < 0 ||
-          dataShards + parityShards > 255
+          parityShards < 1 ||
+          dataShards + parityShards > 256
         )
           throw fail("invalid-input", "Invalid shard counts");
         const metadata = draft.metadata();
