@@ -14,13 +14,17 @@ const app = {
   serviceUrl: "https://example.invalid",
 };
 
-async function bounded<T>(pending: Promise<T>, label: string): Promise<T> {
+async function bounded<T>(
+  pending: Promise<T>,
+  label: string,
+  timeoutMs = 2000,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       pending,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(label)), 2000);
+        timer = setTimeout(() => reject(new Error(label)), timeoutMs);
       }),
     ]);
   } finally {
@@ -215,11 +219,12 @@ it("listener close leaves a late-completing registration unconsumed while preser
           name: "backpressure",
         });
         // Small replies can finish into the socket buffer before reads pause.
-        // The listing repeats this metadata as a JSON number array, so a few
-        // MiB becomes a body several times the buffer.
+        // The listing repeats this metadata as a JSON number array, and a
+        // three-digit byte costs four characters, so 6 MiB is a body several
+        // times larger than the loopback buffers could take.
         await run.objects.upload({
           file,
-          metadata: new Uint8Array(4 * 1024 * 1024),
+          metadata: new Uint8Array(6 * 1024 * 1024).fill(0xff),
           name: file.name,
         });
         const big = server.connection({
@@ -305,6 +310,7 @@ it("listener close leaves a late-completing registration unconsumed while preser
 
 it.each(["partial", "upload-method"])(
   "listener reclaims a reused connection's %s body but waits for an unread reply to drain",
+  { timeout: 30_000 },
   async (mode) => {
     const mock = createMockSia();
     const server = await startMockServer(mock);
@@ -330,12 +336,12 @@ it.each(["partial", "upload-method"])(
           name: "independent reply",
         });
         // Keep a real response pending beyond the loopback socket's write
-        // buffer. The listing repeats this metadata as a JSON number array, so
-        // 4 MiB is already a body several times the buffer, and a larger array
-        // only spends the test's budget serializing numbers.
+        // buffer. The listing repeats this metadata as a JSON number array, and
+        // a three-digit byte costs four characters, so 6 MiB is a body several
+        // times larger than the buffers could take without a 16 MiB fixture.
         await run.objects.upload({
           file,
-          metadata: new Uint8Array(4 * 1024 * 1024),
+          metadata: new Uint8Array(6 * 1024 * 1024).fill(0xff),
           name: file.name,
         });
         const connection = server.connection({
@@ -382,9 +388,14 @@ it.each(["partial", "upload-method"])(
         );
         const received = once(bigClient, "response");
         bigClient.end();
-        [large] = (await bounded(received, "large reply did not start")) as [
-          IncomingMessage,
-        ];
+        // Building the listing costs CPU, and a loaded runner can take seconds
+        // before the headers go out; the bound still catches a reply that never
+        // starts.
+        [large] = (await bounded(
+          received,
+          "large reply did not start",
+          15_000,
+        )) as [IncomingMessage];
         expect(large.statusCode).toBe(200);
         expect(bigClient.socket).not.toBe(reusedSocket);
         const largeEnded = new Promise<void>((resolve, reject) => {
