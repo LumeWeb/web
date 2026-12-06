@@ -2988,6 +2988,9 @@ importers:
       '@lumeweb/sia-testing':
         specifier: workspace:*
         version: link:../sia-testing
+      '@lumeweb/sia-upload-pool':
+        specifier: workspace:*
+        version: link:../sia-upload-pool
       '@siafoundation/sia-storage':
         specifier: 0.2.0
         version: 0.2.0

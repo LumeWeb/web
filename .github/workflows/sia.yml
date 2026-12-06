@@ -3,7 +3,7 @@ name: sia
 on:
   push:
     branches:
-      - "**"
+      - '**'
     paths:
       - "libs/sia-session/**"
       - "libs/sia-testing/**"
@@ -146,6 +146,8 @@ jobs:
       - uses: ./.github/actions/sia-setup
       - name: "uppy: build sia-app-access"
         run: pnpm --filter=@lumeweb/sia-app-access build
+      - name: "uppy: build sia-upload-pool"
+        run: pnpm --filter=@lumeweb/sia-upload-pool build
       - name: "uppy: typecheck"
         run: pnpm --filter=@lumeweb/uppy-sia-upload typecheck
       - name: "uppy: lint"

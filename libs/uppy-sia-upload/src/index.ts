@@ -42,6 +42,13 @@ export interface SiaUploadOptions {
     error: SiaUploadUncertainError,
     sessionId: string,
   ) => void;
+  /** Overrides for the device budget the plugin derives from memory. */
+  readonly pool?: {
+    readonly commits?: number;
+    /** Bytes one packed commit may hold before another starts. */
+    readonly groupBytes?: number;
+    readonly slabDepth?: number;
+  };
 }
 
 interface AdmittedFile {
@@ -164,7 +171,12 @@ export default class SiaUpload extends BasePlugin<
       }
       if (!outcome.result)
         throw new Error("Packed upload did not return an outcome");
+      // A fixture without a subscription can still change account mid-batch, so
+      // the reporting step checks it rather than trusting the abort alone.
+      const changed =
+        this.opts.access.getSnapshot().activeSessionId !== sessionId;
       if (
+        changed ||
         pending.controller.signal.aborted ||
         !this.#installed ||
         !this.uppy.getFile(file.id)
@@ -323,10 +335,18 @@ export default class SiaUpload extends BasePlugin<
         });
       }
       if (!admitted.length) return;
+      // The pool cannot see the account, so a session change has to reach it as
+      // an abort of the files this batch admitted.
+      const unsubscribe = this.opts.access.subscribe?.(() => {
+        if (this.opts.access.getSnapshot().activeSessionId === sessionId)
+          return;
+        for (const { pending } of admitted) pending.controller.abort();
+      });
       try {
         const outcomes = await uploadPackedBatch(
           this.opts.access,
           admitted.map(({ entry }) => entry),
+          this.opts.pool ?? {},
         );
         this.#reportOutcomes(admitted, outcomes, sessionId!, accountKey!);
       } catch (error) {
@@ -345,6 +365,7 @@ export default class SiaUpload extends BasePlugin<
             );
         }
       } finally {
+        unsubscribe?.();
         for (const { file, pending } of admitted) {
           if (this.#pending.get(file.id) === pending)
             this.#pending.delete(file.id);
