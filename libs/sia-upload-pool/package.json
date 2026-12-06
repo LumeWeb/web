@@ -1,0 +1,43 @@
+{
+  "name": "@lumeweb/sia-upload-pool",
+  "version": "0.0.0",
+  "description": "Packs files into Sia uploads at the commit count and buffer depth this device can hold",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LumeWeb/web",
+    "directory": "libs/sia-upload-pool"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "oxlint --deny-warnings src tests/*.test.ts",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test:package": "pnpm run build && node --check tests/package.test.mjs && node --test tests/package.test.mjs"
+  },
+  "devDependencies": {
+    "@lumeweb/sia-testing": "workspace:*",
+    "@types/node": "catalog:",
+    "oxlint": "^1.72.0",
+    "prettier": "^3.9.4",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
