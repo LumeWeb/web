@@ -434,6 +434,13 @@ export async function runUploadBatch<Object extends WriteObject>(
           }
           accepted.push({ bytes, slot, source });
         } catch (error) {
+          // A refused add may never have read the stream, and the port does not
+          // release it on failure, so release what the item opened here.
+          try {
+            await source.stream.cancel();
+          } catch {
+            // A stream the port still holds cannot be cancelled from outside.
+          }
           // A failed add registers no object (the SDK keeps its partial slab as
           // padding), so the rest of the group can still commit.
           failAdd(slot.index, error);

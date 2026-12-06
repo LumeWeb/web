@@ -455,6 +455,31 @@ it("a throwing onProgressUnavailable leaves the upload succeeding", async () => 
   expect(outcomes[0]).toMatchObject({ ok: true });
 });
 
+it("a refused add releases the source it never read", async () => {
+  const fake = makeSession({ addError: new Error("busy") });
+  let cancelled = false;
+  const outcomes = await runUploadBatch(
+    [
+      {
+        id: "a",
+        open: () =>
+          new ReadableStream<Uint8Array>({
+            cancel() {
+              cancelled = true;
+            },
+            pull() {
+              // The add is refused before it reads, so the stream never pulls.
+            },
+          }),
+        size: 10,
+      },
+    ],
+    { commits: 1, session: fake.session, slabDepth: 1 },
+  );
+  expect(outcomes[0]).toMatchObject({ committed: false, ok: false });
+  expect(cancelled).toBe(true);
+});
+
 it("duplicate item ids keep each group inside the byte cap", async () => {
   const fake = makeSession();
   const perHandle: number[] = [];
