@@ -215,9 +215,11 @@ it("listener close leaves a late-completing registration unconsumed while preser
           name: "backpressure",
         });
         // Small replies can finish into the socket buffer before reads pause.
+        // The listing repeats this metadata as a JSON number array, so a few
+        // MiB becomes a body several times the buffer.
         await run.objects.upload({
           file,
-          metadata: new Uint8Array(16 * 1024 * 1024),
+          metadata: new Uint8Array(4 * 1024 * 1024),
           name: file.name,
         });
         const big = server.connection({
@@ -327,10 +329,13 @@ it.each(["partial", "upload-method"])(
           bytes: Uint8Array.of(1),
           name: "independent reply",
         });
-        // Keep a real response pending beyond the loopback socket's write buffer.
+        // Keep a real response pending beyond the loopback socket's write
+        // buffer. The listing repeats this metadata as a JSON number array, so
+        // 4 MiB is already a body several times the buffer, and a larger array
+        // only spends the test's budget serializing numbers.
         await run.objects.upload({
           file,
-          metadata: new Uint8Array(16 * 1024 * 1024),
+          metadata: new Uint8Array(4 * 1024 * 1024),
           name: file.name,
         });
         const connection = server.connection({
