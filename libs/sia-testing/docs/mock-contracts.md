@@ -432,7 +432,7 @@ up after the test. Source overflow cancels the source before any upload effect.
 This mock accepts `dataShards`, `parityShards` and `onShardUploaded`. After a
 successful staged upload, it reports one synthetic callback for each encoded
 shard, using the SDK's sector size and zero elapsed time. The mock requires a
-positive `dataShards`, nonnegative `parityShards` and a combined count at most 255. It sends no callback when staging fails, and it does not simulate host
+positive `dataShards`, positive `parityShards` and a combined count at most 256, matching `UploadOptions::validate`; that function's redundancy and recovery-probability checks are not simulated. It sends no callback when staging fails, and it does not simulate host
 transfers, shard retries or callback timing during upload. Other upload options
 reject as unsupported.
 This mock does not encrypt, upload to hosts, seal handles, resume uploads or

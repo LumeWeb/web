@@ -149,6 +149,53 @@ it("an excessive shard count rejects before staging an upload", async () => {
   }
 });
 
+it("accepts the SDK's shard total of 256 and refuses 257", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const sdk = mock.uploadSdk({
+        access: run.ownerAccess,
+        as: mock.actor("uploader"),
+        maxBytes: 8,
+      });
+      const shards: number[] = [];
+      try {
+        // 100 data shards and 156 parity shards is the crate's maximum total.
+        const object = await sdk.upload(
+          new MockPinnedObject(),
+          new Blob([Uint8Array.of(1)]).stream(),
+          {
+            dataShards: 100,
+            onShardUploaded: (shard) => shards.push(shard.shardIndex),
+            parityShards: 156,
+          },
+        );
+        expect(shards).toHaveLength(256);
+        await expect(
+          sdk.upload(
+            new MockPinnedObject(),
+            new Blob([Uint8Array.of(1)]).stream(),
+            { dataShards: 100, parityShards: 157 },
+          ),
+        ).rejects.toMatchObject({ code: "invalid-input" });
+        // The crate refuses zero parity shards, so this mock must too.
+        await expect(
+          sdk.upload(
+            new MockPinnedObject(),
+            new Blob([Uint8Array.of(1)]).stream(),
+            { dataShards: 1, parityShards: 0 },
+          ),
+        ).rejects.toMatchObject({ code: "invalid-input" });
+        await sdk.pinObject(object);
+      } finally {
+        await sdk.close();
+      }
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
 it("a lost pin reply leaves a readable object without retrying the write", async () => {
   const mock = createMockSia();
   try {
