@@ -455,6 +455,44 @@ it("a throwing onProgressUnavailable leaves the upload succeeding", async () => 
   expect(outcomes[0]).toMatchObject({ ok: true });
 });
 
+it("duplicate item ids keep each group inside the byte cap", async () => {
+  const fake = makeSession();
+  const perHandle: number[] = [];
+  const session = {
+    ...fake.session,
+    uploadPacked: (
+      options: {
+        onShardUploaded?: (shard: ShardReport) => void;
+      } = {},
+    ) => {
+      const handle = fake.session.uploadPacked(options);
+      const at = perHandle.push(0) - 1;
+      return {
+        ...handle,
+        async add(stream: ReadableStream<Uint8Array>): Promise<number> {
+          const bytes = await handle.add(stream);
+          perHandle[at]! += bytes;
+          return bytes;
+        },
+      };
+    },
+  };
+  const outcomes = await runUploadBatch(
+    [item("y", 90), item("x", 5), item("x", 100)],
+    {
+      commits: 2,
+      groups: { maxBytes: 100, maxItems: 10 },
+      session,
+      slabDepth: 1,
+    },
+  );
+  expect(outcomes.every((outcome) => outcome.ok)).toBe(true);
+  // The 100-byte and 90-byte items may not share a handle, or the commit
+  // swallows bytes the caller capped.
+  expect(perHandle.every((bytes) => bytes <= 100)).toBe(true);
+  expect([...perHandle].sort((a, b) => a - b)).toEqual([95, 100]);
+});
+
 it("an unusable item size fails only that item", async () => {
   const fake = makeSession();
   const outcomes = await runUploadBatch(

@@ -190,23 +190,26 @@ export async function runUploadBatch<Object extends WriteObject>(
     }
     eligible.push({ index, item });
   });
-  const unclaimed = new Map<string, number[]>();
-  eligible.forEach(({ index, item }) => {
-    const list = unclaimed.get(item.id);
-    if (list) list.push(index);
-    else unclaimed.set(item.id, [index]);
+  // planUploadGroups keys on the id it is given, so each slot gets a key of its
+  // own. Caller ids may repeat, and a shared key would let a group claim
+  // another slot's bytes, which breaks the byte cap the caller set.
+  const slotsByPlannerId = new Map<string, number>();
+  const groupable = eligible.map(({ index, item }): GroupableItem => {
+    const plannerId = `slot:${index}`;
+    slotsByPlannerId.set(plannerId, index);
+    return { id: plannerId, size: item.size };
   });
-  const claim = (id: string): number => {
-    const index = unclaimed.get(id)?.shift();
+  const claim = (plannerId: string): number => {
+    const index = slotsByPlannerId.get(plannerId);
     if (index === undefined)
-      throw new Error(`A group names an item the batch does not hold: ${id}`);
+      throw new Error(
+        `A group names a slot the batch does not hold: ${plannerId}`,
+      );
+    slotsByPlannerId.delete(plannerId);
     return index;
   };
 
-  const planned = planUploadGroups(
-    eligible.map(({ item: { id, size } }): GroupableItem => ({ id, size })),
-    limits,
-  );
+  const planned = planUploadGroups(groupable, limits);
   const pool = createWritePool(() => commits);
   // A shard callback is a function, and a port that proxies the SDK across a
   // worker boundary cannot carry one. The first refusal turns progress off for
