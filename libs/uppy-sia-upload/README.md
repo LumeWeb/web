@@ -33,9 +33,9 @@ An app can pass `metadata: (file: File) => Uint8Array | Promise<Uint8Array>` to 
 
 ## How a batch is uploaded
 
-The plugin adds the local files from one Uppy batch to a single packed upload. The SDK places their bytes in shared slabs, finalizes the batch, and returns an object handle for each file, and the plugin pins each handle separately and reports its object ID. The exported `uploadToSia` helper uploads one file directly.
+The plugin hands the local files from one Uppy batch to `@lumeweb/sia-upload-pool`, which reads the device's memory signals to choose how many packed commits to run and how many slabs to buffer, then groups the files into those commits, largest first. Each group is one packed upload: the SDK places its files' bytes in shared slabs, finalizes, and returns one object per file, and the plugin pins each object separately and reports its object ID. Pass `pool: { commits, slabDepth }` to override the budget for one plugin instance. `uploadToSia` uploads one file as a single-item batch.
 
-Both paths report completed encoded shard bytes against the expected encoded size, which includes parity and padding, and a repeated shard acknowledgement does not advance the bar again. Packed upload progress measures the whole batch: it updates the encoded total from the packed handle's length after reading the files, and reports shard acknowledgements during the reads. Uppy converts that fraction to each uploaded file's source size, so its `bytesUploaded` is a file-equivalent value rather than network bytes.
+Both paths report completed encoded shard bytes against the expected encoded size, which includes parity and padding, and a repeated shard acknowledgement does not advance the bar again. A batch reports progress per commit rather than one fraction for the whole batch, and a file only hears about the commit that carries it. Uppy converts that fraction to the file's source size, so its `bytesUploaded` is a file-equivalent value rather than network bytes.
 
 The transfer bar can reach 100% before `pinObject` acknowledges the object, and Uppy marks each file complete only after its pin acknowledges. A failed pin can therefore leave a full transfer bar on a failed file. Progress does not promise lasting host retention.
 

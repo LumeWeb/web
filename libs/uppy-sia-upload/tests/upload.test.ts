@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import Uppy, { type Meta } from "@uppy/core";
 import type { UploadOptions } from "@siafoundation/sia-storage/wasm";
 import type { SiaSession } from "@lumeweb/sia-app-access/sia";
+import { uploadPackedBatch } from "../src/packed-batch.ts";
 import SiaUpload, {
   type SiaUploadBody,
   SiaUploadUncertainError,
@@ -48,11 +49,18 @@ function setup(
       add: async (stream: ReadableStream<Uint8Array>) => {
         const { PinnedObject } =
           await import("@siafoundation/sia-storage/wasm");
+        // Read the source here: this double must report the bytes it accepted
+        // whether or not the fake SDK consumes the stream it is handed.
+        const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
         objects.push(
-          await sdk.upload(new PinnedObject(), stream, packedOptions),
+          await sdk.upload(
+            new PinnedObject(),
+            new Response(bytes).body!,
+            packedOptions,
+          ),
         );
-        length += 5;
-        return 5;
+        length += bytes.byteLength;
+        return bytes.byteLength;
       },
       cancel: () => undefined,
       finalize: async () => objects,
@@ -176,9 +184,10 @@ describe("WASM-shaped upload boundary", () => {
     }
   });
 
-  test("a failed packed finalization does not free its consumed handle", async () => {
+  test("a failed packed finalization reports an uncertain write and frees nothing", async () => {
     const failure = new Error("packed finalization failed");
     let consumed = false;
+    let length = 0;
     const free = vi.fn(() => {
       if (consumed) throw new Error("null pointer passed to rust");
     });
@@ -188,14 +197,18 @@ describe("WASM-shaped upload boundary", () => {
         throw new Error("direct upload is not packed");
       }),
       uploadPacked: vi.fn(() => ({
-        add: async () => 5,
+        add: async (stream: ReadableStream<Uint8Array>) => {
+          const bytes = (await new Response(stream).arrayBuffer()).byteLength;
+          length += bytes;
+          return bytes;
+        },
         cancel: () => undefined,
         finalize: async () => {
           consumed = true;
           throw failure;
         },
         free,
-        length: () => 5,
+        length: () => length,
       })),
     };
     const { uppy } = setup(sdk);
@@ -203,7 +216,12 @@ describe("WASM-shaped upload boundary", () => {
       const errors: Error[] = [];
       uppy.on("upload-error", (_file, error) => errors.push(error));
       expect((await uppy.upload())?.failed).toHaveLength(1);
-      expect(errors).toEqual([failure]);
+      expect(errors[0]).toBeInstanceOf(SiaUploadUncertainError);
+      expect(String((errors[0] as { cause?: unknown }).cause)).toContain(
+        "packed finalization failed",
+      );
+      // The message alone reaches a log that drops the cause.
+      expect(errors[0]?.message).toContain("packed finalization failed");
       expect(free).not.toHaveBeenCalled();
       expect(sdk.pinObject).not.toHaveBeenCalled();
     } finally {
@@ -222,6 +240,7 @@ describe("WASM-shaped upload boundary", () => {
       releaseMetadata = resolve;
     });
     let length = 0;
+    let adds = 0;
     let report: UploadOptions["onShardUploaded"];
     const { PinnedObject } = await import("@siafoundation/sia-storage/wasm");
     const sdk = {
@@ -235,6 +254,7 @@ describe("WASM-shaped upload boundary", () => {
           add: async (stream: ReadableStream<Uint8Array>) => {
             const bytes = (await new Response(stream).arrayBuffer()).byteLength;
             length += bytes;
+            adds += 1;
             report?.({
               elapsedMs: 1,
               hostKey: "host",
@@ -245,7 +265,8 @@ describe("WASM-shaped upload boundary", () => {
             return bytes;
           },
           cancel: () => undefined,
-          finalize: async () => [new PinnedObject()],
+          finalize: async () =>
+            Array.from({ length: adds }, () => new PinnedObject()),
           free: () => undefined,
           length: () => length,
         };
@@ -283,8 +304,12 @@ describe("WASM-shaped upload boundary", () => {
         await writing;
       }
       expect((await writing)?.failed).toHaveLength(1);
-      expect(progress.at(-1)).toBe(5);
-      expect(skippedProgress).toEqual([]);
+      // The double reports one 10-byte shard against a whole padded slab, so
+      // the bar moves without reaching the end; a real SDK reports every shard.
+      expect(progress.at(-1)).toBeGreaterThan(0);
+      // Metadata is applied after the commit, so the skipped file has already
+      // sent its bytes and does report the progress it made.
+      expect(skippedProgress.length).toBeGreaterThan(0);
       expect(sdk.pinObject).toHaveBeenCalledTimes(1);
     } finally {
       uppy.destroy();
@@ -304,9 +329,10 @@ describe("WASM-shaped upload boundary", () => {
         throw new Error("direct upload is not packed");
       }),
       uploadPacked: vi.fn(() => ({
-        add: async () => {
-          length += 5;
-          return 5;
+        add: async (stream: ReadableStream<Uint8Array>) => {
+          const bytes = (await new Response(stream).arrayBuffer()).byteLength;
+          length += bytes;
+          return bytes;
         },
         cancel: () => undefined,
         finalize: async () => objects,
@@ -518,7 +544,7 @@ describe("WASM-shaped upload boundary", () => {
     }
   });
 
-  test("a file stream that cannot open frees the draft without a remote write", async () => {
+  test("a file stream that cannot open makes no remote write", async () => {
     const sdk = {
       pinObject: vi.fn(async () => undefined),
       upload: vi.fn(async () => handles[0]),
@@ -535,7 +561,7 @@ describe("WASM-shaped upload boundary", () => {
         "stream unavailable",
       );
       expect(sdk.upload).not.toHaveBeenCalled();
-      expect(handles[0]?.freed).toBe(1);
+      expect(handles).toHaveLength(0);
     } finally {
       uppy.destroy();
     }
@@ -586,6 +612,36 @@ describe("WASM-shaped upload boundary", () => {
       expect(handles[0]?.freed).toBe(0);
       expect(handles[1]?.freed).toBe(1);
       expect(sdk.pinObject).toHaveBeenCalledTimes(1);
+    } finally {
+      uppy.destroy();
+    }
+  });
+
+  test("a group byte limit of zero is rejected rather than ignored", async () => {
+    const sdk = {
+      pinObject: vi.fn(async () => undefined),
+      upload: vi.fn(async () => {
+        throw new Error("direct upload is not packed");
+      }),
+    };
+    const { access, uppy } = setup(sdk);
+    try {
+      const file = new File(["hello"], "document.bin");
+      await expect(
+        uploadPackedBatch(
+          access,
+          [
+            {
+              file,
+              isCurrent: () => true,
+              scale: "encoded",
+              signal: new AbortController().signal,
+            },
+          ],
+          { groupBytes: 0 },
+        ),
+      ).rejects.toThrow("maxBytes must be a positive integer");
+      expect(sdk.upload).not.toHaveBeenCalled();
     } finally {
       uppy.destroy();
     }

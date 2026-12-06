@@ -60,6 +60,7 @@ void test(
       "@uppy/core",
       "@siafoundation/sia-storage",
       "@lumeweb/sia-app-access",
+      "@lumeweb/sia-upload-pool",
     ]) {
       const peer = join(nodeModules, name);
       await mkdir(dirname(peer), { recursive: true });
