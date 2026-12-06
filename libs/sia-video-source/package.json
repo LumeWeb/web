@@ -63,7 +63,7 @@
     "test:coverage": "vitest run --coverage",
     "test:browser": "pnpm run test:browser:chromium && pnpm run test:browser:firefox",
     "test:browser:chromium": "vitest run --project 'playback (chromium)'",
-    "test:browser:firefox": "vitest run --project 'playback (firefox)'",
+    "test:browser:firefox": "node ./scripts/firefox-per-file.mjs",
     "test:browser:watch": "vitest --project 'playback*'",
     "test:browser:ui": "vitest --project 'playback*' --ui",
     "test:e2e:mock": "pnpm --filter @lumeweb/tsdown-config build:config && pnpm --filter @lumeweb/sia-testing build && playwright test --config playwright.mock.config.ts",
