@@ -248,10 +248,9 @@ export function createMockPackedSdk<P extends "browser" | "node">(
       const shardBytes = 4_194_304;
       const slabCapacity = dataShards * shardBytes;
       const packedNumber = (value: number) =>
-        (options.platform === "node" ? BigInt(value) : value) as P extends
-          "node"
-          ? bigint
-          : number;
+        (options.platform === "node"
+          ? BigInt(value)
+          : value) as P extends "node" ? bigint : number;
       let admittedUpload: Promise<string> | undefined;
       let busy = false;
       let ended = false;
@@ -349,11 +348,13 @@ export function createMockPackedSdk<P extends "browser" | "node">(
               value.bytes !== bytes.length
             )
               return unresolvable();
+            // Count the add before reporting, so a listener reading length()
+            // or slabs() sees the bytes whose shards it was handed.
+            sent += bytes.length;
             for (const shard of readShards(
               (value as Record<string, unknown>).shards,
             ))
               configuration.onShardUploaded?.(shard);
-            sent += bytes.length;
             return (
               options.platform === "node" ? BigInt(bytes.length) : bytes.length
             ) as P extends "node" ? bigint : number;

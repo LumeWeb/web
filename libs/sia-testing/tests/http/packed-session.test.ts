@@ -297,6 +297,42 @@ it("a connection raises the shard callbacks the upload reported", async () => {
   }
 });
 
+it("a connection callback sees the add it reports counted", async () => {
+  const mock = createMockSia();
+  try {
+    await mock.run({ app }, async (run) => {
+      const actor = mock.actor("shard counter");
+      const server = await startMockServer(mock);
+      const connection = server.connection({
+        access: run.ownerAccess,
+        as: actor,
+      });
+      const sdk = createMockPackedSdk(connection, connection.credential, {
+        ...allowances,
+      });
+      const lengths: number[] = [];
+      try {
+        const upload = sdk.uploadPacked({
+          dataShards: 1,
+          onShardUploaded: () => lengths.push(upload.length()),
+          parityShards: 1,
+        });
+        await upload.add(source([1, 2, 3]));
+        await upload.add(source([4]));
+        // The direct session counts an add before it reports, so a listener
+        // that reads length() sees the bytes it was told about.
+        expect(lengths).toEqual([3, 3, 4, 4]);
+        expect(upload.length()).toBe(4);
+      } finally {
+        await sdk.close();
+        await server.close();
+      }
+    });
+  } finally {
+    await mock.close();
+  }
+});
+
 it("freeing a failed connection upload reports cleanup instead of an unhandled rejection", async () => {
   const unhandled: unknown[] = [];
   const record = (error: unknown) => unhandled.push(error);
