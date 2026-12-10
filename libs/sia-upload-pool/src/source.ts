@@ -1,9 +1,11 @@
 /**
  * The reader a commit pulls from, and what it produced.
  *
- * `add` resolves with the bytes it accepted, so the batch compares that figure
- * with what the source produced. A source that produced fewer bytes than
- * declared would otherwise commit a short object without anyone noticing.
+ * The wrapper holds the source to the size the caller declared, and `add`
+ * resolves with the bytes it accepted, so the batch compares that figure with
+ * what the source produced. A port stages every byte it is handed, so a source
+ * that broke its declared size would spend the group's commit on bytes no item
+ * planned; refusing it here fails that item's `add` instead of the group.
  */
 
 export interface CountedSource {
@@ -18,14 +20,33 @@ export function checkSourceSize(id: string, size: number): void {
     throw new Error(`Item size is unusable for ${id}`);
 }
 
-/** Wraps a source stream so the batch can see how many bytes it produced. */
+/** Holds a source stream to its declared size while counting what it produced. */
 export function countedSource(
   source: ReadableStream<Uint8Array>,
+  size: number,
 ): CountedSource {
   let produced = 0;
   const counter = new TransformStream<Uint8Array, Uint8Array>({
+    flush(controller) {
+      if (produced !== size)
+        controller.error(
+          new Error(
+            `A source produced ${produced} bytes for an item declared as ${size}`,
+          ),
+        );
+    },
     transform(chunk, controller) {
       produced += chunk.byteLength;
+      // The chunk that crossed the bound is dropped rather than forwarded: a
+      // port that never sees it stages nothing it would have to give back.
+      if (produced > size) {
+        controller.error(
+          new Error(
+            `A source produced more than the ${size} bytes declared for it`,
+          ),
+        );
+        return;
+      }
       controller.enqueue(chunk);
     },
   });

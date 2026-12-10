@@ -82,12 +82,15 @@ An outcome is one of:
   empty when the SDK returned a different number of objects than the commit
   added, because the counts no longer name which object belongs to which item.
 
-An item whose `add` completed with a byte count that differs from `item.size`
-refuses its whole commit: the handle took the bytes, so finalize would hand back
-an object no item owns. The other items in that group come back
-`committed: false, retryable: true`, and nothing was committed. An `add` that
-rejects is different: no object is registered for it, so only that item fails
-and the rest of the group commits.
+The batch holds each source to the size the caller declared, in both
+directions, so a file whose stream produced more or fewer bytes than
+`item.size` fails its own `add` and only that item. An `add` that rejects
+registers no object, so the rest of the group commits.
+
+An `add` that returns a count which differs from what the stream produced is
+different: the handle took the bytes, so finalize would hand back an object no
+item owns. That refuses the whole commit, and the group's items come back
+`committed: false, retryable: true` with nothing committed.
 
 `isRetryable` defaults to `true`, because a failed `add` registers no object and
 a repeat costs bandwidth rather than creating a second object. Pass a predicate
@@ -106,3 +109,8 @@ The tests run against a synthetic SDK. Nothing here proves host behaviour,
 throughput, native correctness against storage hosts, or that a reported
 acknowledgement means the data is retained. Progress counts completed shard
 acknowledgements, not bytes a host has durably stored.
+
+Metadata is read before the upload starts, so a value derived from the bytes,
+such as a content hash, needs a pass over the file before the batch is called.
+Once a group's pins settle the batch frees the handles it held, and a later
+metadata write to that object has to open it again by id.

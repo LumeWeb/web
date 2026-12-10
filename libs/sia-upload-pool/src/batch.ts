@@ -472,7 +472,7 @@ export async function runUploadBatch<Object extends WriteObject>(
         }
         let source: CountedSource;
         try {
-          source = countedSource(item.open());
+          source = countedSource(item.open(), item.size);
         } catch (error) {
           fail(slot.index, error);
           continue;
@@ -480,15 +480,12 @@ export async function runUploadBatch<Object extends WriteObject>(
         try {
           const written = await handle.add(source.stream);
           const produced = BigInt(source.produced());
-          // Both counts are checked: the accepted figure proves the port took
-          // the stream, the produced figure proves the stream held the file the
-          // caller planned against.
+          // The source already refused a byte count that disagreed with the
+          // plan, so this only checks the port took what it was handed.
           const mismatch =
             BigInt(written) !== produced
               ? `Sia accepted ${String(written)} bytes of ${produced}`
-              : produced !== BigInt(item.size)
-                ? `Sia accepted ${String(produced)} bytes for an item declared as ${item.size}`
-                : undefined;
+              : undefined;
           if (mismatch !== undefined) {
             // The add completed, so its bytes will be committed whether this
             // item is reported or not. Refusing the group is the only way to
