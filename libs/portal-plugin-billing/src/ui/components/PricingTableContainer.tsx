@@ -23,7 +23,7 @@ export function PricingTableContainer({ className }: PricingTableContainerProps)
 
   const freePlanId =
     subscription.isReady && !subscription.data?.is_subscribed
-      ? findFreePlan(plans.all)?.id
+      ? findFreePlan(plans.all, cadence)?.id
       : undefined;
 
   // Show checkout flow when in checkout/polling/complete/error phases

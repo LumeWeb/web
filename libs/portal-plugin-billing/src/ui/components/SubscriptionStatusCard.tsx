@@ -13,7 +13,7 @@ interface SubscriptionStatusCardProps {
 }
 
 export function SubscriptionStatusCard({ className }: SubscriptionStatusCardProps) {
-  const { subscription, plans, findCurrentPlan } = useBillingContext();
+  const { subscription, plans, cadence, findCurrentPlan } = useBillingContext();
   const { data: capabilities, isLoading: capabilitiesLoading } = useManagementCapabilities(
     {},
     { isSubscribed: subscription.data?.is_subscribed }
@@ -31,7 +31,7 @@ export function SubscriptionStatusCard({ className }: SubscriptionStatusCardProp
   }
 
   if (!subscriptionData?.is_subscribed) {
-    const freePlan = findFreePlan(plans?.all ?? []);
+    const freePlan = findFreePlan(plans?.all ?? [], cadence);
 
     return (
       <div className={cn("border-border/30 bg-secondary/30 rounded-lg border p-6", className)}>

@@ -64,6 +64,15 @@ const mockFreePlan = {
   ],
 };
 
+const mockNoPeriodPlan = {
+  id: 6,
+  name: "Default Free",
+  description: "Default free plan",
+  currency: "USD",
+  features: ["5 GiB storage"],
+  pricing_periods: [],
+};
+
 const { mockUseBillingContext } = vi.hoisted(() => ({
   mockUseBillingContext: vi.fn((): any => ({
     subscription: {
@@ -172,6 +181,39 @@ describe("SubscriptionStatusCard", () => {
     render(<SubscriptionStatusCard />);
     await expect.element(page.getByText("Free plan — current")).toBeVisible();
     await expect.element(page.getByText(/Included by default/)).toBeVisible();
+  });
+
+  it("names the free plan for the selected cadence", async () => {
+    mockUseBillingContext.mockReturnValue({
+      subscription: {
+        data: { is_subscribed: false, pricing_plan_period_id: 0 } as SubscriptionStatusResponse,
+        isReady: true,
+        isBusy: false,
+        hasError: false,
+        error: null,
+      },
+      plans: {
+        all: [
+          mockNoPeriodPlan,
+          {
+            id: 7,
+            name: "Freemium",
+            description: "Free monthly, paid yearly",
+            currency: "USD",
+            features: [],
+            pricing_periods: [
+              { id: 30, cadence: "monthly", price_usd: 0, quota_plan_id: 7 },
+              { id: 31, cadence: "yearly", price_usd: 50, quota_plan_id: 4 },
+            ],
+          },
+        ],
+      },
+      cadence: "yearly",
+      findCurrentPlan: () => null as any,
+    });
+
+    render(<SubscriptionStatusCard />);
+    await expect.element(page.getByText("Default Free plan — current")).toBeVisible();
   });
 
   it("renders StatusHeader component", async () => {

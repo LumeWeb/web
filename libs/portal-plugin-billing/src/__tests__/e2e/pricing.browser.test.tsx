@@ -183,6 +183,53 @@ describe("Pricing & Plan Selection", () => {
     await expect.element(proHeading).toBeInTheDocument();
   });
 
+  it("Freemium plan: selected cadence determines the single current free plan", async () => {
+    setupNewSubscriptionScenario(fixture);
+
+    fixture.state.plans = [
+      {
+        id: 1,
+        name: "Free",
+        description: "Default free tier",
+        currency: "USD",
+        features: ["Basic feature"],
+        pricing_periods: [],
+      },
+      createMockPricingPlan({
+        id: 2,
+        name: "Freemium",
+        pricing_periods: [
+          { id: 3, cadence: "monthly", price_usd: 0, quota_plan_id: 7 },
+          { id: 4, cadence: "yearly", price_usd: 50, quota_plan_id: 4 },
+        ],
+      }),
+    ];
+
+    renderWithBilling(
+      <>
+        <PhaseIndicator />
+        <PricingTableContainer />
+      </>
+    );
+
+    await waitForFrameworkInit();
+
+    // Monthly: the freemium plan is free, so it is the one current plan.
+    await vi.waitFor(() => {
+      const current = page.getByRole("button", { name: "Current Plan" }).elements();
+      expect(current).toHaveLength(1);
+      expect(current[0]?.closest("div")?.textContent).toContain("Freemium");
+    });
+
+    // Yearly: the freemium cadence is paid, so the default free plan becomes current.
+    await page.getByRole("switch").click();
+    await vi.waitFor(() => {
+      const current = page.getByRole("button", { name: "Current Plan" }).elements();
+      expect(current).toHaveLength(1);
+      expect(current[0]?.closest("div")?.textContent).toContain("Free");
+    });
+  });
+
   it("Current plan indicator: Active subscription → 'Current Plan' button on subscribed plan", async () => {
     setupActiveSubscriptionScenario(fixture, "stripe");
 

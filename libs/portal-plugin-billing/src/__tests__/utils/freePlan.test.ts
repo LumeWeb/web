@@ -50,6 +50,26 @@ describe("findFreePlan", () => {
   it("falls back to a plan with no periods when no priced plan is free", () => {
     expect(findFreePlan([plan(6, [])])?.id).toBe(6);
   });
+  it("resolves the free plan for the selected cadence", () => {
+    const noPeriod = plan(1, []);
+    const freemium = plan(3, [
+      { id: 3, cadence: "monthly", price_usd: 0, quota_plan_id: 7 },
+      { id: 4, cadence: "yearly", price_usd: 50, quota_plan_id: 4 },
+    ]);
+
+    expect(findFreePlan([freemium, noPeriod], "monthly")?.id).toBe(3);
+    expect(findFreePlan([freemium, noPeriod], "yearly")?.id).toBe(1);
+  });
+
+  it("does not mark a paid cadence as free when there is no default plan", () => {
+    const freemium = plan(3, [
+      { id: 3, cadence: "monthly", price_usd: 0, quota_plan_id: 7 },
+      { id: 4, cadence: "yearly", price_usd: 50, quota_plan_id: 4 },
+    ]);
+
+    expect(findFreePlan([freemium], "yearly")).toBeUndefined();
+  });
+
 
   it("returns undefined when no plan is free", () => {
     const paid = plan(4, [

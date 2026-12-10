@@ -37,7 +37,7 @@ export function PricingTable({ className }: PricingTableProps) {
   const currentPlanPeriodId = subscriptionHook.data?.pricing_plan_period_id;
   const freePlanId =
     subscriptionHook.isReady && !subscriptionHook.data?.is_subscribed
-      ? findFreePlan(plans)?.id
+      ? findFreePlan(plans, cadence)?.id
       : undefined;
 
   function handleSubscribe(plan: PublicPricingPlanResponse, period: PublicPricingPlanPeriodDTO) {
@@ -77,10 +77,13 @@ export function PricingTable({ className }: PricingTableProps) {
       <div className="grid gap-6 md:grid-cols-3">
         {plans.map((plan) => {
           const period = plan.pricing_periods.find((p) => p.cadence === cadence);
-          if (!period) return null;
+
+          // Free/default plans may have no pricing periods — still render them
+          // so users can see every tier. A plan with no period is free.
+          if (!period && plan.pricing_periods.length > 0) return null;
 
           const isCurrentPlan =
-            currentPlanPeriodId === period.id ||
+            (period ? currentPlanPeriodId === period.id : false) ||
             (freePlanId === plan.id && isFreePeriod(period));
 
           return (
