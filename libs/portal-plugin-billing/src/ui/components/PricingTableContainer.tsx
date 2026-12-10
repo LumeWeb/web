@@ -21,10 +21,10 @@ export function PricingTableContainer({ className }: PricingTableContainerProps)
     }
   }, [plans.isReady]);
 
-  const freePlanId =
-    subscription.isReady && !subscription.data?.is_subscribed
-      ? findFreePlan(plans.all, cadence)?.id
-      : undefined;
+  let freePlanId: number | undefined;
+  if (subscription.isReady && !subscription.data?.is_subscribed) {
+    freePlanId = findFreePlan(plans.all, cadence)?.id;
+  }
 
   // Show checkout flow when in checkout/polling/complete/error phases
   if (checkout.phase !== CheckoutPhase.Idle) {

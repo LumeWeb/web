@@ -10,7 +10,7 @@ import { useSubscriptionStatus } from "@/hooks/useSubscriptionStatus";
 import { FragmentRenderer } from "@/ui/components/FragmentRenderer";
 import { Button, Card, CardContent, CardHeader, CardTitle, cn, Label, Switch, lazyIcon } from "@lumeweb/portal-framework-ui-core";
 import { PlanCard } from "./PricingTable/PlanCard";
-import { findFreePlan } from "./PricingTable/utils";
+import { findFreePlan, isFreePeriod } from "./PricingTable/utils";
 const ArrowLeft = lazyIcon("ArrowLeft");
 
 
@@ -35,10 +35,10 @@ export function PricingTable({ className }: PricingTableProps) {
 
   const plans = plansHook.data?.data ?? [];
   const currentPlanPeriodId = subscriptionHook.data?.pricing_plan_period_id;
-  const freePlanId =
-    subscriptionHook.isReady && !subscriptionHook.data?.is_subscribed
-      ? findFreePlan(plans, cadence)?.id
-      : undefined;
+  let freePlanId: number | undefined;
+  if (subscriptionHook.isReady && !subscriptionHook.data?.is_subscribed) {
+    freePlanId = findFreePlan(plans, cadence)?.id;
+  }
 
   function handleSubscribe(plan: PublicPricingPlanResponse, period: PublicPricingPlanPeriodDTO) {
     setSelectedPlanId(String(plan.id));
@@ -61,7 +61,13 @@ export function PricingTable({ className }: PricingTableProps) {
         <Label className="text-muted-foreground text-sm">Monthly</Label>
         <Switch
           checked={cadence === "yearly"}
-          onCheckedChange={(checked: boolean) => setCadence(checked ? "yearly" : "monthly")}
+          onCheckedChange={(checked: boolean) => {
+            if (checked) {
+              setCadence("yearly");
+              return;
+            }
+            setCadence("monthly");
+          }}
         />
         <Label className="text-muted-foreground text-sm">Yearly</Label>
       </div>
@@ -82,9 +88,10 @@ export function PricingTable({ className }: PricingTableProps) {
           // so users can see every tier. A plan with no period is free.
           if (!period && plan.pricing_periods.length > 0) return null;
 
-          const isCurrentPlan =
-            (period ? currentPlanPeriodId === period.id : false) ||
-            freePlanId === plan.id;
+          const matchesCurrentPeriod =
+            period !== undefined && currentPlanPeriodId === period.id;
+          const matchesFreePlan = freePlanId === plan.id && isFreePeriod(period);
+          const isCurrentPlan = matchesCurrentPeriod || matchesFreePlan;
 
           return (
             <PlanCard

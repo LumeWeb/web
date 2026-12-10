@@ -1,5 +1,6 @@
 import type { PublicPricingPlanPeriodDTO, PublicPricingPlanResponse } from "@/types/subscription";
 import { PlanCard } from "./PlanCard";
+import { isFreePeriod } from "./utils";
 
 interface PlanGridProps {
   plans: PublicPricingPlanResponse[];
@@ -26,9 +27,9 @@ export function PlanGrid({
         // so users can see every tier. A plan with no period is free.
         if (!period && plan.pricing_periods.length > 0) return null;
 
-        const isCurrentPlan =
-          (period ? currentPeriodId === period.id : false) ||
-          freePlanId === plan.id;
+        const matchesCurrentPeriod = period !== undefined && currentPeriodId === period.id;
+        const matchesFreePlan = freePlanId === plan.id && isFreePeriod(period);
+        const isCurrentPlan = matchesCurrentPeriod || matchesFreePlan;
 
         return (
           <PlanCard
