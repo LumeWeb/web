@@ -10,6 +10,7 @@ import { useSubscriptionStatus } from "@/hooks/useSubscriptionStatus";
 import { FragmentRenderer } from "@/ui/components/FragmentRenderer";
 import { Button, Card, CardContent, CardHeader, CardTitle, cn, Label, Switch, lazyIcon } from "@lumeweb/portal-framework-ui-core";
 import { PlanCard } from "./PricingTable/PlanCard";
+import { findFreePlan, isFreePeriod } from "./PricingTable/utils";
 const ArrowLeft = lazyIcon("ArrowLeft");
 
 
@@ -34,6 +35,10 @@ export function PricingTable({ className }: PricingTableProps) {
 
   const plans = plansHook.data?.data ?? [];
   const currentPlanPeriodId = subscriptionHook.data?.pricing_plan_period_id;
+  let freePlanId: number | undefined;
+  if (subscriptionHook.isReady && !subscriptionHook.data?.is_subscribed) {
+    freePlanId = findFreePlan(plans, cadence)?.id;
+  }
 
   function handleSubscribe(plan: PublicPricingPlanResponse, period: PublicPricingPlanPeriodDTO) {
     setSelectedPlanId(String(plan.id));
@@ -56,7 +61,13 @@ export function PricingTable({ className }: PricingTableProps) {
         <Label className="text-muted-foreground text-sm">Monthly</Label>
         <Switch
           checked={cadence === "yearly"}
-          onCheckedChange={(checked: boolean) => setCadence(checked ? "yearly" : "monthly")}
+          onCheckedChange={(checked: boolean) => {
+            if (checked) {
+              setCadence("yearly");
+              return;
+            }
+            setCadence("monthly");
+          }}
         />
         <Label className="text-muted-foreground text-sm">Yearly</Label>
       </div>
@@ -72,9 +83,15 @@ export function PricingTable({ className }: PricingTableProps) {
       <div className="grid gap-6 md:grid-cols-3">
         {plans.map((plan) => {
           const period = plan.pricing_periods.find((p) => p.cadence === cadence);
-          if (!period) return null;
 
-          const isCurrentPlan = currentPlanPeriodId === period.id;
+          // Free/default plans may have no pricing periods — still render them
+          // so users can see every tier. A plan with no period is free.
+          if (!period && plan.pricing_periods.length > 0) return null;
+
+          const matchesCurrentPeriod =
+            period !== undefined && currentPlanPeriodId === period.id;
+          const matchesFreePlan = freePlanId === plan.id && isFreePeriod(period);
+          const isCurrentPlan = matchesCurrentPeriod || matchesFreePlan;
 
           return (
             <PlanCard

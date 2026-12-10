@@ -53,8 +53,28 @@ const mockPlans: PublicPricingPlansListResponse = {
   total: 1,
 };
 
+const mockFreePlan = {
+  id: 5,
+  name: "Free",
+  description: "Free plan",
+  currency: "USD",
+  features: ["10 GiB storage"],
+  pricing_periods: [
+    { id: 9, cadence: "monthly", price_usd: 0, quota_plan_id: 7 },
+  ],
+};
+
+const mockNoPeriodPlan = {
+  id: 6,
+  name: "Default Free",
+  description: "Default free plan",
+  currency: "USD",
+  features: ["5 GiB storage"],
+  pricing_periods: [],
+};
+
 const { mockUseBillingContext } = vi.hoisted(() => ({
-  mockUseBillingContext: vi.fn(() => ({
+  mockUseBillingContext: vi.fn((): any => ({
     subscription: {
       data: mockSubscription.data,
       isReady: true,
@@ -85,6 +105,7 @@ vi.mock("@/hooks/useManagementCapabilities", () => ({
 
 vi.mock("@lumeweb/portal-framework-ui-core", () => ({
   cn: (...args: string[]) => args.filter(Boolean).join(" "),
+  lazyIcon: () => () => null,
   Skeleton: ({ ...props }: any) => <div data-testid="skeleton" {...props} />,
 }));
 
@@ -94,6 +115,10 @@ vi.mock("@/ui/components/SubscriptionStatusCard/StatusHeader", () => ({
 
 vi.mock("@/ui/components/SubscriptionStatusCard/PlanDetails", () => ({
   PlanDetails: ({ planInfo }: any) => <div data-testid="plan-details">Plan: {planInfo?.plan?.name}</div>,
+}));
+
+vi.mock("@/ui/components/SubscriptionStatusCard/QuotaSummary", () => ({
+  QuotaSummary: () => <div data-testid="quota-summary">QuotaSummary</div>,
 }));
 
 vi.mock("@/ui/components/SubscriptionStatusCard/PausedStatus", () => ({
@@ -123,7 +148,7 @@ describe("SubscriptionStatusCard", () => {
     await expect.element(page.getByText("Loading subscription...")).toBeVisible();
   });
 
-  it("renders no subscription message when not subscribed", async () => {
+  it("renders the default free entitlement when not subscribed", async () => {
     mockUseBillingContext.mockReturnValue({
       subscription: {
         data: { is_subscribed: false, pricing_plan_period_id: 0 } as SubscriptionStatusResponse,
@@ -136,7 +161,59 @@ describe("SubscriptionStatusCard", () => {
     });
 
     render(<SubscriptionStatusCard />);
-    await expect.element(page.getByText("No active subscription")).toBeVisible();
+    await expect.element(page.getByText("Free plan — current")).toBeVisible();
+    await expect.element(page.getByText("No active subscription")).not.toBeInTheDocument();
+  });
+
+  it("shows the default free plan as current when there is no paid subscription", async () => {
+    mockUseBillingContext.mockReturnValue({
+      subscription: {
+        data: { is_subscribed: false, pricing_plan_period_id: 0 } as SubscriptionStatusResponse,
+        isReady: true,
+        isBusy: false,
+        hasError: false,
+        error: null,
+      },
+      plans: { all: [mockFreePlan, mockPlans.data[0]] },
+      findCurrentPlan: () => null as any,
+    });
+
+    render(<SubscriptionStatusCard />);
+    await expect.element(page.getByText("Free plan — current")).toBeVisible();
+    await expect.element(page.getByText(/Included by default/)).toBeVisible();
+  });
+
+  it("names the free plan for the selected cadence", async () => {
+    mockUseBillingContext.mockReturnValue({
+      subscription: {
+        data: { is_subscribed: false, pricing_plan_period_id: 0 } as SubscriptionStatusResponse,
+        isReady: true,
+        isBusy: false,
+        hasError: false,
+        error: null,
+      },
+      plans: {
+        all: [
+          mockNoPeriodPlan,
+          {
+            id: 7,
+            name: "Freemium",
+            description: "Free monthly, paid yearly",
+            currency: "USD",
+            features: [],
+            pricing_periods: [
+              { id: 30, cadence: "monthly", price_usd: 0, quota_plan_id: 7 },
+              { id: 31, cadence: "yearly", price_usd: 50, quota_plan_id: 4 },
+            ],
+          },
+        ],
+      },
+      cadence: "yearly",
+      findCurrentPlan: () => null as any,
+    });
+
+    render(<SubscriptionStatusCard />);
+    await expect.element(page.getByText("Default Free plan — current")).toBeVisible();
   });
 
   it("renders StatusHeader component", async () => {
