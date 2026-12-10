@@ -42,6 +42,7 @@ export function PricingTableContainer({ className }: PricingTableContainerProps)
           plans={plans.all}
           cadence={cadence}
           currentPeriodId={subscription.data?.pricing_plan_period_id}
+          isFreePlanCurrent={subscription.isReady && !subscription.data?.is_subscribed}
           onSubscribe={selectPlan}
         />
       )}

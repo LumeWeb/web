@@ -12,7 +12,7 @@ interface SubscriptionStatusCardProps {
 }
 
 export function SubscriptionStatusCard({ className }: SubscriptionStatusCardProps) {
-  const { subscription, findCurrentPlan } = useBillingContext();
+  const { subscription, plans, findCurrentPlan } = useBillingContext();
   const { data: capabilities, isLoading: capabilitiesLoading } = useManagementCapabilities(
     {},
     { isSubscribed: subscription.data?.is_subscribed }
@@ -30,9 +30,18 @@ export function SubscriptionStatusCard({ className }: SubscriptionStatusCardProp
   }
 
   if (!subscriptionData?.is_subscribed) {
+    const freePlan = plans?.all?.find(
+      (plan) =>
+        plan.pricing_periods.length === 0 ||
+        plan.pricing_periods.every((period) => period.price_usd <= 0),
+    );
+
     return (
       <div className={cn("border-border/30 bg-secondary/30 rounded-lg border p-6", className)}>
-        <p className="text-muted-foreground">No active subscription</p>
+        <p className="font-medium">{freePlan?.name ?? "Free"} plan — current</p>
+        <p className="text-muted-foreground mt-1 text-sm">
+          Included by default. No payment or checkout required.
+        </p>
       </div>
     );
   }

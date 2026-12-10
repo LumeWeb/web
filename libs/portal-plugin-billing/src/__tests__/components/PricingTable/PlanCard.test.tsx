@@ -51,7 +51,7 @@ describe("PlanCard", () => {
       />
     );
 
-    await expect.element(await page.getByText("Current")).toBeInTheDocument();
+    await expect.element(await page.getByText("Current Plan")).toBeInTheDocument();
   });
 
   it("disables subscribe button for current plan", async () => {
@@ -66,6 +66,35 @@ describe("PlanCard", () => {
 
     const button = await page.getByRole("button", { name: "Current Plan" });
     await expect.element(button).toBeDisabled();
+  });
+
+  it("does not offer checkout for a free period", async () => {
+    const onSubscribe = vi.fn();
+    render(
+      <PlanCard
+        isCurrentPlan={false}
+        onSubscribe={onSubscribe}
+        period={{ ...mockPeriod, price_usd: 0 }}
+        plan={mockPlan}
+      />
+    );
+
+    const button = await page.getByRole("button", { name: "Included by default" });
+    await expect.element(button).toBeDisabled();
+    expect(onSubscribe).not.toHaveBeenCalled();
+  });
+
+  it("marks a free period as current when it is the current entitlement", async () => {
+    render(
+      <PlanCard
+        isCurrentPlan={true}
+        onSubscribe={vi.fn()}
+        period={{ ...mockPeriod, price_usd: 0 }}
+        plan={mockPlan}
+      />
+    );
+
+    await expect.element(page.getByRole("button", { name: "Current Plan" })).toBeDisabled();
   });
 
   it("calls onSubscribe when subscribe button clicked", async () => {

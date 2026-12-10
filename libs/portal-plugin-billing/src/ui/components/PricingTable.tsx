@@ -10,6 +10,7 @@ import { useSubscriptionStatus } from "@/hooks/useSubscriptionStatus";
 import { FragmentRenderer } from "@/ui/components/FragmentRenderer";
 import { Button, Card, CardContent, CardHeader, CardTitle, cn, Label, Switch, lazyIcon } from "@lumeweb/portal-framework-ui-core";
 import { PlanCard } from "./PricingTable/PlanCard";
+import { isFreePeriod } from "./PricingTable/utils";
 const ArrowLeft = lazyIcon("ArrowLeft");
 
 
@@ -74,7 +75,9 @@ export function PricingTable({ className }: PricingTableProps) {
           const period = plan.pricing_periods.find((p) => p.cadence === cadence);
           if (!period) return null;
 
-          const isCurrentPlan = currentPlanPeriodId === period.id;
+          const isCurrentPlan =
+            currentPlanPeriodId === period.id ||
+            (subscriptionHook.isReady && !subscriptionHook.data?.is_subscribed && isFreePeriod(period));
 
           return (
             <PlanCard

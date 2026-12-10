@@ -65,6 +65,33 @@ describe("PlanGrid", () => {
     expect(planCards[1].getAttribute("data-current")).toBe("false");
   });
 
+  it("marks the free plan as current when the user has the default entitlement", async () => {
+    const plansWithFree: PublicPricingPlanResponse[] = [
+      ...mockPlans,
+      {
+        id: 5,
+        name: "Free",
+        description: "Free plan",
+        currency: "USD",
+        pricing_periods: [
+          { id: 9, cadence: "monthly", price_usd: 0, quota_plan_id: 7 },
+        ],
+      },
+    ];
+
+    const screen = await render(
+      <PlanGrid
+        cadence="monthly"
+        isFreePlanCurrent={true}
+        onSubscribe={vi.fn()}
+        plans={plansWithFree}
+      />,
+    );
+
+    const freeCard = screen.container.querySelectorAll('[data-testid="plan-card"]')[2];
+    expect(freeCard.getAttribute("data-current")).toBe("true");
+  });
+
   it("does not render plan if no period matches cadence", async () => {
     const plansWithNoMatch: PublicPricingPlanResponse[] = [
       {
