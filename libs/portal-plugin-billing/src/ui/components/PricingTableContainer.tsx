@@ -1,6 +1,7 @@
 import { useBillingContext, CheckoutPhase } from "@/ui/context/BillingContext";
 import { CadenceToggle } from "./PricingTable/CadenceToggle";
 import { PlanGrid } from "./PricingTable/PlanGrid";
+import { findFreePlan } from "./PricingTable/utils";
 import { CheckoutFlow } from "./CheckoutFlow";
 import { cn } from "@lumeweb/portal-framework-ui-core";
 import { useBillingAnalytics } from "@/ui/hooks/useBillingAnalytics";
@@ -19,6 +20,11 @@ export function PricingTableContainer({ className }: PricingTableContainerProps)
       analytics.pricingViewed({ plan_count: plans.all.length });
     }
   }, [plans.isReady]);
+
+  const freePlanId =
+    subscription.isReady && !subscription.data?.is_subscribed
+      ? findFreePlan(plans.all)?.id
+      : undefined;
 
   // Show checkout flow when in checkout/polling/complete/error phases
   if (checkout.phase !== CheckoutPhase.Idle) {
@@ -42,7 +48,7 @@ export function PricingTableContainer({ className }: PricingTableContainerProps)
           plans={plans.all}
           cadence={cadence}
           currentPeriodId={subscription.data?.pricing_plan_period_id}
-          isFreePlanCurrent={subscription.isReady && !subscription.data?.is_subscribed}
+          freePlanId={freePlanId}
           onSubscribe={selectPlan}
         />
       )}

@@ -6,6 +6,7 @@ import { PlanDetails } from "./SubscriptionStatusCard/PlanDetails";
 import { QuotaSummary } from "./SubscriptionStatusCard/QuotaSummary";
 import { PausedStatus } from "./SubscriptionStatusCard/PausedStatus";
 import { CancellationStatus } from "./SubscriptionStatusCard/CancellationStatus";
+import { findFreePlan } from "./PricingTable/utils";
 
 interface SubscriptionStatusCardProps {
   className?: string;
@@ -30,11 +31,7 @@ export function SubscriptionStatusCard({ className }: SubscriptionStatusCardProp
   }
 
   if (!subscriptionData?.is_subscribed) {
-    const freePlan = plans?.all?.find(
-      (plan) =>
-        plan.pricing_periods.length === 0 ||
-        plan.pricing_periods.every((period) => period.price_usd <= 0),
-    );
+    const freePlan = findFreePlan(plans?.all ?? []);
 
     return (
       <div className={cn("border-border/30 bg-secondary/30 rounded-lg border p-6", className)}>

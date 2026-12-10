@@ -82,7 +82,7 @@ describe("PlanGrid", () => {
     const screen = await render(
       <PlanGrid
         cadence="monthly"
-        isFreePlanCurrent={true}
+        freePlanId={5}
         onSubscribe={vi.fn()}
         plans={plansWithFree}
       />,
@@ -90,6 +90,33 @@ describe("PlanGrid", () => {
 
     const freeCard = screen.container.querySelectorAll('[data-testid="plan-card"]')[2];
     expect(freeCard.getAttribute("data-current")).toBe("true");
+  });
+
+  it("does not mark a paid cadence current for a plan with a free period", async () => {
+    const freemium: PublicPricingPlanResponse[] = [
+      {
+        id: 5,
+        name: "Free",
+        description: "Free plan",
+        currency: "USD",
+        pricing_periods: [
+          { id: 9, cadence: "monthly", price_usd: 0, quota_plan_id: 7 },
+          { id: 10, cadence: "yearly", price_usd: 50, quota_plan_id: 4 },
+        ],
+      },
+    ];
+
+    const screen = await render(
+      <PlanGrid
+        cadence="yearly"
+        freePlanId={5}
+        onSubscribe={vi.fn()}
+        plans={freemium}
+      />,
+    );
+
+    const card = screen.container.querySelector('[data-testid="plan-card"]');
+    expect(card?.getAttribute("data-current")).toBe("false");
   });
 
   it("does not render plan if no period matches cadence", async () => {

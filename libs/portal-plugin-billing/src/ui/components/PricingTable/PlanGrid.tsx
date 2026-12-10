@@ -6,8 +6,8 @@ interface PlanGridProps {
   plans: PublicPricingPlanResponse[];
   cadence: string;
   currentPeriodId?: number;
-  /** True when the user is on the default free entitlement (no paid subscription). */
-  isFreePlanCurrent?: boolean;
+  /** The single plan resolved as the default free entitlement, if any. */
+  freePlanId?: number;
   onSubscribe: (plan: PublicPricingPlanResponse, period: PublicPricingPlanPeriodDTO) => void;
 }
 
@@ -15,7 +15,7 @@ export function PlanGrid({
   plans,
   cadence,
   currentPeriodId,
-  isFreePlanCurrent = false,
+  freePlanId,
   onSubscribe,
 }: PlanGridProps) {
   return (
@@ -29,7 +29,7 @@ export function PlanGrid({
 
         const isCurrentPlan =
           (period ? currentPeriodId === period.id : false) ||
-          (isFreePlanCurrent && isFreePeriod(period));
+          (freePlanId === plan.id && isFreePeriod(period));
 
         return (
           <PlanCard
