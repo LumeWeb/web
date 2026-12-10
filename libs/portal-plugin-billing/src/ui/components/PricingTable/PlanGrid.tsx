@@ -1,6 +1,5 @@
 import type { PublicPricingPlanPeriodDTO, PublicPricingPlanResponse } from "@/types/subscription";
 import { PlanCard } from "./PlanCard";
-import { isFreePeriod } from "./utils";
 
 interface PlanGridProps {
   plans: PublicPricingPlanResponse[];
@@ -29,7 +28,7 @@ export function PlanGrid({
 
         const isCurrentPlan =
           (period ? currentPeriodId === period.id : false) ||
-          (freePlanId === plan.id && isFreePeriod(period));
+          freePlanId === plan.id;
 
         return (
           <PlanCard

@@ -226,7 +226,7 @@ describe("Pricing & Plan Selection", () => {
     await vi.waitFor(() => {
       const current = page.getByRole("button", { name: "Current Plan" }).elements();
       expect(current).toHaveLength(1);
-      expect(current[0]?.closest("div")?.textContent).toContain("Free");
+      expect(current[0]?.closest("div")?.textContent).toContain("Default free tier");
     });
   });
 
