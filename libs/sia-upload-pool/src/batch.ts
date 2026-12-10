@@ -406,6 +406,14 @@ export async function runUploadBatch<Object extends WriteObject>(
         } catch (error) {
           if (!shardProgress) throw error;
           shardProgress = false;
+          // An open that fails twice was never refused for its callback, so
+          // the second throw leaves without the progress signal: blaming
+          // progress would name the wrong failure.
+          const retried = options.session.uploadPacked({
+            dataShards: DATA_SHARDS,
+            maxBufferedSlabs: slabDepth,
+            parityShards: PARITY_SHARDS,
+          });
           if (!progressRefused) {
             progressRefused = true;
             try {
@@ -414,11 +422,7 @@ export async function runUploadBatch<Object extends WriteObject>(
               // Reporting cannot change whether the upload can proceed.
             }
           }
-          return options.session.uploadPacked({
-            dataShards: DATA_SHARDS,
-            maxBufferedSlabs: slabDepth,
-            parityShards: PARITY_SHARDS,
-          });
+          return retried;
         }
       };
       handle = openHandle();
