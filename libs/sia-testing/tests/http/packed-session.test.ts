@@ -396,8 +396,11 @@ it("freeing a failed connection upload reports cleanup instead of an unhandled r
           ),
         ).rejects.toBeInstanceOf(Error);
         upload.free();
-        // Let the cleanup the free started settle before looking for a leak.
-        await new Promise((settle) => setTimeout(settle, 10));
+        // The cleanup free started is the promise dispose returns, so waiting
+        // on it is exact: a sleep long enough on an idle machine is short on a
+        // loaded one, and a cleanup that really failed rejects here instead of
+        // leaving close to report it.
+        await expect(upload.dispose()).resolves.toBeUndefined();
         expect(unhandled).toEqual([]);
         // The failed stream is the add's error, not a cleanup failure.
         await expect(sdk.close()).resolves.toBeUndefined();
@@ -428,7 +431,7 @@ it("freeing a healthy connection upload leaves the session clean", async () => {
         await upload.add(source([1]));
         upload.free();
         // The cancel the free sends must not be aborted by the free itself.
-        await new Promise((settle) => setTimeout(settle, 10));
+        await expect(upload.dispose()).resolves.toBeUndefined();
         await expect(sdk.close()).resolves.toBeUndefined();
       } finally {
         await server.close();
