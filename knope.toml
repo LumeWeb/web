@@ -109,6 +109,10 @@ changelog = "libs/query-builder/CHANGELOG.md"
 versioned_files = ["libs/rego/package.json"]
 changelog = "libs/rego/CHANGELOG.md"
 
+[packages."@lumeweb/uppy-sia-upload"]
+versioned_files = ["libs/uppy-sia-upload/package.json"]
+changelog = "libs/uppy-sia-upload/CHANGELOG.md"
+
 [packages."@lumeweb/uppy-post-upload"]
 versioned_files = ["libs/uppy-post-upload/package.json"]
 changelog = "libs/uppy-post-upload/CHANGELOG.md"
