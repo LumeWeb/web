@@ -41,6 +41,7 @@ interface Behaviour {
   objectIdError?: (calls: number) => Error | undefined;
   pinError?: (id: string) => Error | undefined;
   pinGate?: () => Promise<void>;
+  refuseEverything?: boolean;
   refuseShardCallback?: boolean;
   shortAdd?: boolean;
 }
@@ -128,6 +129,8 @@ function makeSession(behaviour: Behaviour = {}) {
       if (options.onShardUploaded) state.shardOffers++;
       if (behaviour.refuseShardCallback && options.onShardUploaded)
         throw new Error("unsupported packed configuration");
+      // A port that fails for a reason that has nothing to do with the callback.
+      if (behaviour.refuseEverything) throw new Error("native module is gone");
       state.handles++;
       let accepted = 0;
       return {
@@ -461,6 +464,31 @@ it("a port that refuses the shard callback uploads without progress", async () =
   expect(fake.state.handles).toBe(2);
   expect(unavailable).toHaveLength(1);
   expect(progress).toHaveLength(0);
+});
+
+it("a port that refuses for another reason does not blame progress", async () => {
+  const fake = makeSession({ refuseEverything: true });
+  const unavailable: unknown[] = [];
+  const outcomes = await runUploadBatch([item("a", 10), item("b", 20)], {
+    commits: 1,
+    onProgress: () => undefined,
+    onProgressUnavailable: (error) => unavailable.push(error),
+    session: fake.session,
+    slabDepth: 1,
+  });
+  // The second open failed too, so the first refusal was not about the shard
+  // callback: progress was never the problem, and the group's own error says
+  // what was.
+  expect(unavailable).toHaveLength(0);
+  expect(fake.state.shardOffers).toBe(1);
+  expect(fake.state.handles).toBe(0);
+  for (const outcome of outcomes)
+    expect(outcome).toMatchObject({
+      committed: false,
+      error: "native module is gone",
+      ok: false,
+      retryable: true,
+    });
 });
 
 it("a throwing onProgressUnavailable leaves the upload succeeding", async () => {
