@@ -1,3 +1,11 @@
+## 0.1.15 (2026-12-11)
+
+### Fixes
+
+#### Fixes
+
+- use cookie for otp validation
+
 ## 0.1.14 (2026-09-04)
 
 ### Features

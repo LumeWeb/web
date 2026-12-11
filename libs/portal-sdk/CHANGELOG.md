@@ -1,5 +1,13 @@
 # @lumeweb/portal-sdk
 
+## 0.1.12 (2026-12-11)
+
+### Fixes
+
+#### Fixes
+
+- use cookie for otp validation
+
 ## 0.1.11 (2026-09-04)
 
 ### Features

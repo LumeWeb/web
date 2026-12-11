@@ -1,3 +1,14 @@
+## 0.1.10 (2026-12-11)
+
+### Fixes
+
+#### Fixes
+
+- show free plan as included, not purchasable
+- resolve one free plan consistently
+- resolve the free plan for the selected cadence
+- tighten free-plan current marker checks
+
 ## 0.1.9 (2026-07-08)
 
 ### Features
