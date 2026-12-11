@@ -202,7 +202,7 @@ The work must observe the supplied signal to cancel. Use `lease.isCurrent()` or 
 
 ## Error reference
 
-The root exports `SdkSessionError`, an `Error` subclass constructed with `new SdkSessionError(code: SdkSessionErrorCode)`. It has readonly `code: SdkSessionErrorCode`, its `name` is `"SdkSessionError"`, and its message is `"SDK session: <code>"`, without inspecting the SDK.
+The root exports `SdkSessionError`, an `Error` subclass constructed with `new SdkSessionError(code: SdkSessionErrorCode)`. It has readonly `code: SdkSessionErrorCode`, its `name` is `"SdkSessionError"`, and its message is `"SDK session: <code>"`.
 
 | Code            | Value              | Cause                                                                                     |
 | --------------- | ------------------ | ----------------------------------------------------------------------------------------- |
