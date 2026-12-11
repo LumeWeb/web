@@ -1,7 +1,6 @@
 {
   "name": "@lumeweb/uppy-sia-upload",
   "version": "0.0.0",
-  "private": true,
   "description": "Uppy uploads through an application-owned Sia account",
   "license": "MIT",
   "type": "module",
@@ -16,6 +15,11 @@
       "import": "./dist/index.js"
     }
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LumeWeb/web",
+    "directory": "libs/uppy-sia-upload"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
@@ -25,8 +29,8 @@
     "test:package": "pnpm run build && node --check tests/package.test.mjs && node --test tests/package.test.mjs"
   },
   "peerDependencies": {
-    "@lumeweb/sia-app-access": "workspace:*",
-    "@lumeweb/sia-upload-pool": "workspace:*",
+    "@lumeweb/sia-app-access": "workspace:^",
+    "@lumeweb/sia-upload-pool": "workspace:^",
     "@siafoundation/sia-storage": "0.2.0",
     "@uppy/core": "catalog:"
   },
@@ -41,5 +45,8 @@
     "prettier": "^3.9.4",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
