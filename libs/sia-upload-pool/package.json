@@ -1,6 +1,6 @@
 {
   "name": "@lumeweb/sia-upload-pool",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "Packs files into Sia uploads at the commit count and buffer depth this device can hold",
   "license": "MIT",
   "type": "module",
