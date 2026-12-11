@@ -306,7 +306,7 @@ it("a short add refuses the whole commit", async () => {
   expect(fake.state.freedHandles).toBe(1);
 });
 
-it("a source that differs from its declared size refuses the whole commit", async () => {
+it("a source that ends short fails only its own item", async () => {
   const fake = makeSession();
   const outcomes = await runUploadBatch(
     [item("short", 10, { open: () => streamOf(5) }), item("b", 20)],
@@ -319,11 +319,33 @@ it("a source that differs from its declared size refuses the whole commit", asyn
   );
   expect(outcomes[0]).toMatchObject({
     committed: false,
-    error: "Sia accepted 5 bytes for an item declared as 10",
+    error: "A source produced 5 bytes for an item declared as 10",
+    ok: false,
     retryable: true,
   });
-  expect(outcomes[1]).toMatchObject({ committed: false, retryable: true });
-  expect(fake.state.finalizes).toBe(0);
+  expect(outcomes[1]).toEqual({ objectId: "obj-1-0", ok: true });
+  expect(fake.state.finalizes).toBe(1);
+});
+
+it("a source longer than its declared size fails its own item before it is staged", async () => {
+  const fake = makeSession();
+  const outcomes = await runUploadBatch(
+    [item("long", 10, { open: () => streamOf(15) }), item("b", 20)],
+    {
+      commits: 1,
+      groups: { maxBytes: SLAB_BYTES, maxItems: 10 },
+      session: fake.session,
+      slabDepth: 1,
+    },
+  );
+  expect(outcomes[0]).toMatchObject({
+    committed: false,
+    error: "A source produced more than the 10 bytes declared for it",
+    ok: false,
+    retryable: true,
+  });
+  expect(outcomes[1]).toEqual({ objectId: "obj-1-0", ok: true });
+  expect(fake.state.finalizes).toBe(1);
 });
 
 it("an empty file is refused without opening a commit", async () => {
